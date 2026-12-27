@@ -3,7 +3,7 @@
 `setupServer.sh` sets up a Linux server (Ubuntu 22.04/24.04, Debian 12): CMPL with HiGHS and SCIP, and the REST server as a systemd service behind nginx.
 
 ```
-cmpl -url, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008 (one worker)
+cmpl, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008 (one worker)
 ```
 
 ## Requirements
@@ -26,7 +26,7 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--email ADDRESS` | for Let's Encrypt, without it only http |
 | `--no-tls` | no certificate, e.g. behind another proxy or for a test in the local network |
 | `--cmpl DIR` | a CMPL distribution for this system (with `bin/` and `Thirdparty/`); without it the script builds CMPL itself |
-| `--cmpl-branch B` | branch or tag of Cmpl2 for this build (default `DevCmpl3`). It must contain the option `-url` |
+| `--cmpl-branch B` | branch or tag of Cmpl2 for this build (default `DevCmpl3`). It must contain the option `-onServer` |
 | `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
 
 At the end the script shows a first API key, `admin`. It is also stored in `/etc/cmplServer/admin.key`, readable only by root.
@@ -51,7 +51,7 @@ On your own computer:
 
 ```bash
 cmpl -url https://cmpl.example.org -save-key          # asks for the key and stores it
-cmpl model.cmpl -url https://cmpl.example.org
+cmpl model.cmpl -onServer                             # the first stored server is the default server
 ```
 
 ## Operation

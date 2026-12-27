@@ -1,6 +1,6 @@
 # CmplServer
 
-REST server that solves [CMPL](https://github.com/MikeSteglich/Cmpl2) models for the command line (`cmpl -url`), pyCmpl and Cmpl Studio. It replaces the former CmplServer and CmplGrid (XML-RPC) and follows the server of LogisticsLab: API keys, a queue with limits, polling of the results. It needs CMPL 3.
+REST server that solves [CMPL](https://github.com/MikeSteglich/Cmpl2) models for the command line (`cmpl -onServer`), pyCmpl and Cmpl Studio. It replaces the former CmplServer and CmplGrid (XML-RPC) and follows the server of LogisticsLab: API keys, a queue with limits, polling of the results. It needs CMPL 3.
 
 The interface is described in [docs/api.md](docs/api.md).
 
@@ -19,6 +19,16 @@ curl -H "X-API-Key: $KEY" http://127.0.0.1:8008/v1/info
 ```
 
 Always one worker (`--workers 1`, the default): queue and results are in the memory of the process. The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
+
+## Use with cmpl
+
+```bash
+cmpl -url https://cmpl.example.org -save-key        # once: asks for the API key and stores it in ~/.cmpl/servers
+cmpl model.cmpl -onServer                           # solves the model on the default server
+cmpl model.cmpl -url https://other.example.org      # another server for this run, with the key stored for it
+```
+
+The first stored server becomes the default server, `cmpl -url <server-url> -default-server` changes it. The environment variable `CMPL_API_KEY` goes before the stored key.
 
 ## Linux server
 

@@ -2,7 +2,7 @@
 # Sets up a Linux server (Ubuntu 22.04/24.04, Debian 12) as CMPL server: CMPL with HiGHS and SCIP and the REST server
 # (one uvicorn worker, systemd) behind nginx.
 #
-#   cmpl -url, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008
+#   cmpl, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008
 #
 # Usage (as root, from a checkout of this repository; for an update: git pull and the same command again - the
 # configuration and the API keys are kept):
@@ -261,5 +261,5 @@ if [ -s "$ADMINKEY" ]; then
   echo "    $(cat "$ADMINKEY")"
 fi
 log "Done: $url"
-echo "    on your own computer: cmpl -url $url -save-key, then cmpl <model>.cmpl -url $url"
+echo "    on your own computer: cmpl -url $url -save-key, then cmpl <model>.cmpl -onServer"
 [ "$TLS" = 1 ] || echo "    without a certificate models and API keys are sent unencrypted"

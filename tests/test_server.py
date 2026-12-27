@@ -313,18 +313,18 @@ def testOptFile():
 @pytest.fixture
 def cmpl(client, conf, tmp_path):
     exe = os.path.join(conf['cmplHome'], 'bin', 'cmpl')
-    if '-save-key' not in subprocess.run([exe, '-h'], capture_output=True, text=True).stdout:
-        pytest.skip('this cmpl does not know -url')
+    if '-onServer' not in subprocess.run([exe, '-h'], capture_output=True, text=True).stdout:
+        pytest.skip('this cmpl does not know -onServer')
     env = {**os.environ, 'CMPLHOME': os.path.join(conf['cmplHome'], ''), 'HOME': str(tmp_path / 'home')}
     env.pop('CMPL_API_KEY', None)
     (tmp_path / 'home').mkdir()
     url = client.url[:-len('/v1/')]
 
-    def run(*args, key='key-a', input='', start=False):
+    def run(*args, key='key-a', input='', start=False, server=('-url', url)):
         e = {**env, 'CMPL_API_KEY': key} if key else env
         if start:
-            return subprocess.Popen([exe, *args, '-url', url], cwd=tmp_path, env=e, text=True, stdout=subprocess.PIPE)
-        return subprocess.run([exe, *args, '-url', url], cwd=tmp_path, env=e, input=input, text=True,
+            return subprocess.Popen([exe, *args, *server], cwd=tmp_path, env=e, text=True, stdout=subprocess.PIPE)
+        return subprocess.run([exe, *args, *server], cwd=tmp_path, env=e, input=input, text=True,
                               capture_output=True, timeout=60)
     return run
 
@@ -359,6 +359,51 @@ def testCmplSaveKey(cmpl, tmp_path):
     assert 'No solution has been found' in cmpl('m.cmpl', key=None).stdout
     assert cmpl('-save-key', key=None, input='\n').returncode == 0
     assert (tmp_path / 'home/.cmpl/servers').read_text() == ''
+
+
+def testCmplOnServer(cmpl, client, tmp_path):
+    (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
+    servers = tmp_path / 'home/.cmpl/servers'
+    other = 'http://127.0.0.1:1'                # nobody answers there
+    solved = 'No solution has been found'
+
+    def onServer(*args, model='m.cmpl', **kw):
+        return cmpl(model, *args, server=('-onServer',), **kw)
+    assert 'there is no default CMPL server' in onServer().stderr
+
+    # the first stored server becomes the default server, a second one does not change it
+    assert 'Default server' in cmpl('-save-key', key=None, input='key-a\n').stdout
+    assert 'Default server' not in cmpl('-save-key', key=None, input='x\n', server=('-url', other)).stdout
+    r = onServer(key=None)
+    assert solved in r.stdout and client.url[:-4] in r.stdout and not r.stderr
+    assert solved in onServer().stdout
+    assert 'invalid' in onServer(key='wrong').stderr
+
+    # -url goes before -onServer, its key is that of the same address
+    r = onServer('-url', other, key=None)
+    assert other in r.stdout and solved not in r.stdout and 'CMPL server: ' in r.stderr
+    assert solved in cmpl('m.cmpl', '-onServer', key=None).stdout
+
+    # the command line goes before the header of the model
+    (tmp_path / 'u.cmpl').write_text(f'%arg -url {other}\n' + INFEASIBLE)
+    (tmp_path / 'o.cmpl').write_text('%arg -onServer\n' + INFEASIBLE)
+    assert client.url[:-4] in onServer(model='u.cmpl').stdout
+    assert other in cmpl('u.cmpl', server=()).stdout
+    assert client.url[:-4] in cmpl('o.cmpl', server=()).stdout
+    assert other in cmpl('o.cmpl', server=('-url', other)).stdout
+    for args in ('u.cmpl', '-no-url'), ('o.cmpl', '-no-onServer'), ('o.cmpl', '-no-url'):
+        r = cmpl(*args, server=())
+        assert 'CMPL server' not in r.stdout and solved in r.stdout
+
+    # another default server, renewing and deleting its key
+    assert other in cmpl('-default-server', server=('-url', other)).stdout
+    assert other in cmpl('-default-server', server=()).stdout
+    assert cmpl('-default-server').returncode == 0
+    assert cmpl('-save-key', server=(), input='key-b\n').returncode == 0
+    assert servers.read_text().count(client.url[:-4]) == 2 and 'key-a' not in servers.read_text()
+    assert cmpl('-save-key', server=(), input='\n').returncode == 0
+    assert servers.read_text() == other + ' x\n'
+    assert cmpl('-default-server', server=()).returncode == 1
 
 
 def testCmplUrlCancel(cmpl, tmp_path):
