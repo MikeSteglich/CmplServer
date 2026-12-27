@@ -1,0 +1,286 @@
+""" Tests of the server with a real cmpl: CMPLHOME=<CMPL with HiGHS and SCIP> python -m pytest tests
+
+    CMPLSERVER_TEST_SANDBOX=none tests without bubblewrap, e.g. on macOS """
+
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+import uvicorn
+import yaml
+
+from cmplServer.apiKeys import hashKey
+from cmplServer.config import loadConfig
+from cmplServer.errors import RequestException
+from cmplServer.main import createApp
+from cmplServer.problem import Problem, headerLines
+
+SANDBOX = os.environ.get('CMPLSERVER_TEST_SANDBOX', 'bwrap')
+
+MODEL = '''%data d.cdat
+variables: x[P]: real[0..];
+objectives: z: c[]T * x[] -> max;
+constraints: k: sum{i in P: x[i]} <= cap;
+'''
+DATA = '%P set < A B >\n%c[P] < 1 2 >\n%cap < 10 >\n'
+INFEASIBLE = 'variables: x: real[0..5];\nobjectives: x->max;\nconstraints: x>=7;\n'
+# market split: small, but takes any solver far longer than the tests
+HARD = '''parameters: M := 1..6; N := 1..50; { i in M, j in N: a[i,j] := mod(i*7919 + j*104729 + i*j*7907 + i*i*j*j*31, 100); }
+variables: x[N]: binary; s[M]: real[0..]; t[M]: real[0..];
+objectives: sum{i in M: s[i] + t[i]} -> min;
+constraints: { i in M: sum{j in N: a[i,j]*x[j]} + s[i] - t[i] = div(sum{j in N: a[i,j]}, 2); }
+'''
+
+
+class Client:
+    def __init__(self, port):
+        self.url = f'http://127.0.0.1:{port}/v1/'
+
+    def __call__(self, call, body=None, key='key-a', raw=None):
+        data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.url + call, data, {'Content-Type': 'application/json',
+                                                                 **({'X-API-Key': key} if key else {})})
+        try:
+            with urllib.request.urlopen(request) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    def solve(self, model, files=None, options=(), key='key-a', **more):
+        body = {'model': 'm.cmpl', 'files': {'m.cmpl': model, **(files or {})}, 'options': list(options), **more}
+        code, r = self('solve', body, key)
+        assert code == 200, r
+        return r['id']
+
+    def wait(self, id, key='key-a'):
+        while True:
+            code, r = self('results', {'id': id, 'outputOffset': 0, 'wait': 1}, key)
+            assert code == 200, r
+            if r['status'] not in ('waiting', 'running'):
+                return r
+
+    def run(self, *args, **kwargs):
+        return self.wait(self.solve(*args, **kwargs))
+
+
+@pytest.fixture(scope='session')
+def conf(tmp_path_factory):
+    d = tmp_path_factory.mktemp('conf')
+    (d / 'secret.txt').write_text('parameters: secret := 1;\n')
+    (d / 'keys.yml').write_text(yaml.safe_dump([
+        {'name': 'a', 'hash': hashKey('key-a'), 'maxOpenProblems': 10},
+        {'name': 'b', 'hash': hashKey('key-b'), 'maxOpenProblems': 1},
+        {'name': 'daily', 'hash': hashKey('key-daily'), 'maxRequestsPerDay': 1},
+        {'name': 'old', 'hash': hashKey('key-old'), 'expires': '2020-01-01'}]))
+    return loadConfig(os.devnull, sandbox=SANDBOX, apiKeyFile=str(d / 'keys.yml'), logPath=str(d), maxProblems=2,
+                      solverThreads=1, maxRunTime=60, maxOutputSize=1, maxRequestSize=2, maxDisk=100, keepFetched=2)
+
+
+@pytest.fixture(scope='session')
+def app(conf):
+    return createApp(conf)
+
+
+@pytest.fixture(scope='session')
+def client(app):
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level='warning'))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.05)
+    yield Client(port)
+    server.should_exit = True
+
+
+def solvers():
+    r = subprocess.run(['ps', '-A', '-o', 'args='], capture_output=True, text=True).stdout
+    return [l for l in r.splitlines() if 'highs' in l.lower() and '--options_file' in l]
+
+
+# ------------------------------------------------------------------ solving
+
+def testSolution(client):
+    r = client.run(MODEL, {'d.cdat': DATA})
+    assert r['status'] == 'solution'
+    assert 'value="20"' in r['solution'] and '<instanceName>m.cmpl<' in r['solution']
+    assert '<generalStatus>normal<' in r['messages']
+    assert 'HiGHS' in r['output'] and '_results' not in r['output']
+    assert 'files' not in r
+
+
+def testScip(client):
+    r = client.run('variables: x,y: real[0..4];\nobjectives: x+y->max;\nconstraints: x*x+y*y<=8;\n')
+    assert r['status'] == 'solution' and '<solverName>SCIP<' in r['solution']
+    assert float(r['solution'].split(' value="')[1].split('"')[0]) == pytest.approx(4, abs=1e-4)
+
+
+def testNoSolution(client):
+    assert client.run(INFEASIBLE)['status'] == 'noSolution'
+
+
+def testModelError(client):
+    r = client.run('variables: x: real[0..5];\nobjectives: y->max;\n')
+    assert (r['status'], r['reason']) == ('error', 'cmpl')
+    assert 'location="m.cmpl:2.13' in r['messages'] and 'solution' not in r
+
+
+def testCheck(client):
+    r = client.run('%display nonZeros\n' + INFEASIBLE, mode='check')
+    assert r['status'] == 'finished' and '<generalStatus>normal<' in r['messages']
+    assert client.run('variables: x', mode='check')['reason'] == 'cmpl'
+
+
+def testFolders(client):
+    model = '%include sub/con.cmpl\n%data ../data/d.cdat\n%include /abs/e.cmpl\n' + MODEL.split('\n', 1)[1]
+    files = {'sub/con.cmpl': '%include deep.cmpl\n', 'sub/deep.cmpl': 'parameters: q := 1;\n', '../data/d.cdat': DATA,
+             '/abs/e.cmpl': 'parameters: r := q;\n'}
+    r = client.run(model, files)
+    assert r['status'] == 'solution', r['output']
+    r = client.run(model, {**files, '/abs/e.cmpl': 'parameters: r := unknown;\n'})
+    assert 'location="/abs/e.cmpl:1' in r['messages']
+
+
+def testUnicode(client):
+    r = client.run('%data dä.cdat\n' + MODEL.split('\n', 1)[1], {'dä.cdat': DATA.replace(' A ', ' "Köln" ')})
+    assert r['status'] == 'solution' and 'x[Köln]' in r['solution']
+
+
+def testFiles(client):
+    r = client.run(MODEL, {'d.cdat': DATA}, ['-solutionCsv', '-solutionAscii', 'out/s.txt'][:1])
+    assert r['status'] == 'solution' and list(r['files']) == ['m.csv']
+    r = client.run(MODEL, {'d.cdat': DATA}, ['-fm', 'x.mps'])
+    assert r['status'] == 'finished' and 'ROWS' in r['files']['x.mps']
+
+
+def testResultFilesOfModel(client):
+    """ the server sets the files for messages and solution, whatever the model says """
+    r = client.run('%arg -solution foo.xml -cmsg foo.msg\n' + MODEL, {'d.cdat': DATA})
+    assert r['status'] == 'solution' and 'value="20"' in r['solution'] and 'files' not in r
+
+
+# ------------------------------------------------------------------ course of a problem
+
+def testCancel(client):
+    id = client.solve(HARD)
+    offset, output = 0, ''
+    while 'Running HiGHS' not in output:            # the output arrives while the problem is running
+        _, r = client('results', {'id': id, 'outputOffset': offset, 'wait': 5})
+        assert r['status'] in ('waiting', 'running'), r
+        output += r['output']
+        offset = r['outputOffset']
+    assert solvers()
+    assert client('cancel', {'id': id})[0] == 200
+    assert client.wait(id)['status'] == 'cancelled'
+    assert not solvers()
+
+
+def testTimeLimit(client):
+    r = client.run(HARD, maxRunTime=2)
+    assert (r['status'], r['reason']) == ('error', 'timeLimit') and 2 <= r['runTime'] < 4
+    assert not solvers()
+
+
+def testQueueAndOwner(client):
+    first = client.solve(HARD, key='key-b')
+    code, r = client('solve', {'model': 'm.cmpl', 'files': {'m.cmpl': HARD}}, 'key-b')
+    assert code == 429 and r['status'] == 'error'
+    assert client('results', {'id': first}, 'key-a')[0] == 404
+    assert client('cancel', {'id': first}, 'key-a')[0] == 404
+    others = [client.solve(HARD) for _ in range(2)]
+    assert client('results', {'id': others[1]})[1]['status'] == 'waiting'
+    client('cancel', {'id': others[1]})
+    assert client.wait(others[1])['status'] == 'cancelled'
+    client('cancel', {'id': first}, 'key-b')
+    client('cancel', {'id': others[0]})
+    assert client.wait(first, 'key-b')['status'] == client.wait(others[0])['status'] == 'cancelled'
+
+
+def testCleanup(client, app):
+    id = client.solve(INFEASIBLE)
+    client.wait(id)
+    assert client.wait(id)['status'] == 'noSolution'    # a lost answer can be requested again
+    time.sleep(2.1)
+    app.state.jobs.cleanup()
+    assert client('results', {'id': id})[0] == 404
+
+
+# ------------------------------------------------------------------ access
+
+def testKeys(client):
+    assert client('info')[1]['solvers'] == ['HIGHS', 'SCIP']
+    for key in (None, 'wrong', 'key-old'):
+        code, r = client('info', key=key)
+        assert code == 401 and r['status'] == 'error'
+    body = {'model': 'm.cmpl', 'files': {'m.cmpl': INFEASIBLE}}
+    assert client('solve', body, 'key-daily')[0] == 200
+    assert client('solve', body, 'key-daily')[0] == 429
+
+
+@pytest.mark.parametrize('body, code', [
+    ({}, 422), ({'model': 'm.cmpl', 'files': {}}, 422), ({'model': 'm.cmpl', 'files': {'m.cmpl': ''}, 'x': 1}, 422)])
+def testInvalid(client, body, code):
+    status, r = client('solve', body)
+    assert status == code and r['status'] == 'error' and r['message']
+
+
+def testInvalidJson(client):
+    assert client('solve', raw=b'{')[0] == 422
+    assert client('nothing', {})[0] == 404
+    assert client('solve', {'model': 'm.cmpl', 'files': {'m.cmpl': '#' * 3000000}})[0] == 413
+
+
+@pytest.mark.parametrize('options, text', [
+    (['-modules', 'x'], ''), (['-m', '/tmp/x.mps'], ''), (['-m', '../x.mps'], ''), (['x.cmpl'], ''),
+    (['-solver', 'gurobi'], ''), (['-filealias', 'a=b'], ''), (['-xlsdata', 'a.xdat'], ''),
+    (['-m=../x.mps'], ''), ([], '%m=/tmp/x'), ([], '%arg -p proto.txt'), ([], ' %arg -m ../x.mps'), ([], '%modules check-only'), ([], '%xlsdata a.xdat'),
+    ([], '/* */ \n%arg -solver "gurobi"'), ([], '%arg -no-solution -readfile x')])
+def testForbiddenOptions(options, text):
+    with pytest.raises(RequestException):
+        Problem('m.cmpl', {'m.cmpl': text}, options, False, ['HIGHS', 'SCIP'])
+
+
+@pytest.mark.parametrize('name', ['', '-x', 'a=b', 'a\nb', '_results/messages.xml', 'a/', 'x' * 300])
+def testFileNames(name):
+    with pytest.raises(RequestException):
+        Problem('m.cmpl', {'m.cmpl': '', name: ''}, [], False, ['HIGHS'])
+
+
+def testAllowedOptions():
+    Problem('m.cmpl', {'m.cmpl': '%display=nonZeros\n%no-ordered\n%data\n%data: N set\n%opt cplex x=-1\n%arg -m a/x.mps'},
+            ['-int-relax', '-solver=scip', '-big-M', '-5'], False, ['HIGHS', 'SCIP'])
+
+
+def testHeaderLines():
+    text = '%arg -m "a b.mps" # c\n/* \n%arg -p\n*/\n  %data x.cdat : c[P]\nx "/*" y\n%opt highs a=1 // z\n// /*\n%display x'
+    assert [(n, w) for n, w in headerLines(text)] == [
+        (1, ['arg', '-m', 'a b.mps']), (5, ['data', 'x.cdat', ':', 'c[P]']), (7, ['opt', 'highs', 'a=1']),
+        (9, ['display', 'x'])]
+
+
+# ------------------------------------------------------------------ protection of the server
+
+@pytest.mark.skipif(SANDBOX == 'none', reason='without sandbox')
+def testSandbox(client, conf):
+    # a file of the server, by its full path
+    r = client.run(f"%include {conf['logPath']}/secret.txt\n{INFEASIBLE}")
+    assert r['reason'] == 'cmpl' and 'secret.txt' in r['message']
+    assert client.run(f'%include /etc/passwd\n{INFEASIBLE}')['reason'] == 'cmpl'
+    # HiGHS writes a log file wherever it is told to
+    path = os.path.join(conf['logPath'], 'written.log')
+    client.run(f'%opt highs log_file={path}\n{MODEL}', {'d.cdat': DATA})
+    assert not os.path.exists(path)
+    client.run(f'%opt highs log_file=/cmpl/bin/written.log\n{MODEL}', {'d.cdat': DATA})
+    assert not os.path.exists(os.path.join(conf['cmplHome'], 'bin', 'written.log'))
+
+
+def testOutputLimit(client):
+    r = client.run('parameters: { i in 1..60000: echo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " + i); }\n' + INFEASIBLE)
+    assert r['status'] == 'noSolution' and 1000000 < len(r['output']) < 1100000

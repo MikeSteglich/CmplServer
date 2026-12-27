@@ -1,0 +1,175 @@
+""" A submitted problem: checks of the file names and options, the files of the problem in its working directory """
+
+import os
+import re
+
+from .errors import RequestException
+
+# Options of cmpl that a client may use, on the command line (options) and in the header of a model (%arg, %opt, ...).
+# Reading and writing by options is limited to the names of result files; everything else, e.g. -modules, -config,
+# -readfile or -p, stays with the server. This list gives clear messages - the protection is the sandbox.
+OPTIONS = {
+    'solver', 'opt', 'solver-threads', 'display', 'obj', 'int-relax', 'threads', 'ordered', 'remodel', 'big-M',
+    'int-out-of-range', 'echoduration', 'name-prefix-separator', 'name-prefix-after', 'nameprefix', 'namesep',
+    'allow-new-public', 'allow-new-const', 'compat-linenamepref', 'compat-cbsymbols', 'compat-cbh-assign',
+    'warn-insert-eos', 'warn-unused', 'mark-used', 'assert-array-sub', 'read-all',
+    'del-bound-row', 'del-unnamed-bound-row', 'del-const-row', 'false-as-error', 'name-cond-var', 'name-cond-con',
+    'native-sos', 'native-sos2', 'warn-invalid-sos', 'sos-type-only', 'var-prod-linear', 'real-prod-warning',
+    'var-prod-decomp', 'bigM-bound', 'add-con-uv', 'silent', 'silent-start',
+    # exports and reports: relative file name, the files are part of the results
+    'm', 'fm', 'nl', 'nl-names', 'nl-format', 'matrix', 'f%', 'mps-format', 'mps-format-header', 'mps-format-sos',
+    'mps-format-qp', 'solutionCsv', 'solutionAscii', 'solutionStdOut', 'solStdOut',
+}
+# only in the header of a model
+HEADER = {'data', 'include', 'arg', 'solution', 'cmsg'}
+FILE_OPTIONS = {'m', 'fm', 'nl', 'matrix', 'solutionCsv', 'solutionAscii'}
+
+MAX_FILES = 200
+ALIAS_DIR = '_files'            # files whose names lie outside of the working directory
+RESULT_DIR = '_results'         # messages and solution of cmpl
+RESERVED = {ALIAS_DIR, RESULT_DIR, '_tmp'}
+
+
+def isLocalName(name):
+    """ a relative name within the working directory """
+    parts = name.split('/')
+    return '\\' not in name and ':' not in name and not name.startswith('/') and '' not in parts \
+        and '.' not in parts and '..' not in parts
+
+
+def checkName(name):
+    if not name or len(name) > 500 or re.search(r'[\x00-\x1f\x7f="]', name) or name.startswith('-') \
+            or name.endswith(('/', '\\')):
+        raise RequestException(f'wrong file name {name!r}')
+    if any(len(p.encode('utf-8')) > 200 for p in name.split('/')):
+        raise RequestException(f'file name too long {name!r}')
+    if isLocalName(name) and name.split('/')[0] in RESERVED:
+        raise RequestException(f'the name {name!r} is reserved by the server')
+
+
+def splitOption(word):
+    """ (name without no-, arguments given with =) of an option without its - """
+    name, eq, arg = word.partition('=')
+    return name[3:] if name.startswith('no-') else name, [arg] if eq else []
+
+
+def isOption(word):
+    """ -name, but not a negative number as argument """
+    return re.match(r'-[A-Za-z*]', word) is not None
+
+
+def checkOptions(words, where, solvers, header=False):
+    """ checks the options of a command line or %arg line """
+    allowed = OPTIONS | (HEADER if header else set())
+    if words and not isOption(words[0]):
+        raise RequestException(f'{where}: {words[0]!r} is not an option')
+    for i, word in enumerate(words):
+        if isOption(word):
+            name, args = splitOption(word[1:])
+            checkOption(name, args or [w for w in words[i + 1:i + 2] if not isOption(w)], where, solvers, allowed)
+
+
+def checkOption(name, args, where, solvers, allowed):
+    if name in ('xlsdata', 'xdat'):
+        raise RequestException(f'{where}: the server does not read Excel files. The client has to convert XlsData to '
+                               f'CmplData and to replace %xlsdata by %data.')
+    if name not in allowed:
+        raise RequestException(f'{where}: the option {name} is not possible on a CMPL server')
+    # options for solvers the server does not have (opt) are without effect
+    if name == 'solver' and args and args[0].upper() not in solvers:
+        raise RequestException(f'{where}: the server does not offer the solver {args[0]}, only {", ".join(solvers)}')
+    if name in FILE_OPTIONS and args and (not isLocalName(args[0]) or args[0].split('/')[0] in RESERVED):
+        raise RequestException(f'{where}: {name} only with a relative file name without ..')
+
+
+def headerLines(text):
+    """ (line number, words) of the header lines of a CMPL file: lines that start with %, not within comments """
+    inComment = False
+    for nr, line in enumerate(text.split('\n'), 1):
+        if not inComment and line.lstrip().startswith('%'):
+            words = []
+            for m in re.finditer(r'"((?:[^"]|"")*)"|[^\s"]+', line.lstrip()[1:]):
+                if m[1] is None and m[0].startswith(('#', '//', '/*')):
+                    break
+                words.append(m[0] if m[1] is None else m[1].replace('""', '"'))
+            if words:
+                yield nr, words
+            continue
+        # strings, line comments and block comments
+        pos = 0
+        while pos < len(line):
+            if inComment:
+                end = line.find('*/', pos)
+                if end < 0:
+                    break
+                inComment, pos = False, end + 2
+                continue
+            m = re.compile(r'"(?:[^"\\]|\\.)*"|#|//|/\*').search(line, pos)
+            if not m or m[0] in ('#', '//'):
+                break
+            inComment, pos = m[0] == '/*', m.end()
+
+
+def checkHeader(name, text, solvers):
+    for nr, words in headerLines(text):
+        where = f'{name}:{nr}'
+        first = words[0].split(':')[0]
+        if first == 'arg':
+            checkOptions(words[1:], where, solvers, header=True)
+        else:
+            option, args = splitOption(first)
+            checkOption(option, args or words[1:2], where, solvers, OPTIONS | HEADER)
+
+
+class Problem:
+    """ request of /v1/solve """
+
+    def __init__(self, model, files, options, check, solvers):
+        for name in files:
+            checkName(name)
+        if len(files) > MAX_FILES:
+            raise RequestException(f'too many files - maximum is {MAX_FILES}')
+        if model not in files:
+            raise RequestException(f'the text of the model {model!r} is missing in files')
+        if not isLocalName(model):
+            raise RequestException(f'the name of the model {model!r} has to be a relative name without ..')
+        checkOptions(options, 'options', solvers)
+        for name, text in files.items():
+            if not name.lower().endswith('.cdat'):
+                checkHeader(name, text, solvers)
+        self.model = model
+        self.files = files
+        self.options = options
+        self.check = check
+        # name in the model -> name in the working directory
+        self.aliases = {n: f'{ALIAS_DIR}/{i}{os.path.splitext(n)[1]}'
+                        for i, n in enumerate(files) if not isLocalName(n)}
+
+    def write(self, directory):
+        for sub in RESERVED:
+            os.mkdir(os.path.join(directory, sub))
+        try:
+            for name, text in self.files.items():
+                path = os.path.join(directory, self.aliases.get(name, name))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w', encoding='utf-8', newline='') as f:
+                    f.write(text)
+        except (FileExistsError, IsADirectoryError, NotADirectoryError):
+            raise RequestException('a file and a folder have the same name')
+
+    def arguments(self):
+        """ arguments of cmpl - those of the server at the end of a command line precede those of a model """
+        args = [self.model, *self.options, '-cmsg', f'{RESULT_DIR}/messages.xml']
+        if self.check:
+            args += ['-modules', 'check-only', '-no-warn-unused']
+        else:
+            args += ['-solution', f'{RESULT_DIR}/solution.xml']
+        if self.aliases:
+            args += ['-filealias', *(f'{n}={a}' for n, a in self.aliases.items())]
+        return args
+
+    def names(self, text):
+        """ names as in the model in place of those in the working directory """
+        for name, alias in self.aliases.items():
+            text = text.replace(alias, name)
+        return text

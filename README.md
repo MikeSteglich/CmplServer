@@ -1,0 +1,34 @@
+# CmplServer
+
+REST server that solves [CMPL](https://github.com/MikeSteglich/Cmpl2) models for the command line (`cmpl -url`), pyCmpl and Cmpl Studio. It replaces the former CmplServer and CmplGrid (XML-RPC) and follows the server of LogisticsLab: API keys, a queue with limits, polling of the results. It needs CMPL 3.
+
+The interface is described in [docs/api.md](docs/api.md).
+
+## Start
+
+```bash
+pip install -e .
+sudo apt install bubblewrap                         # Linux
+export CMPLHOME=/path/to/cmpl                       # with bin/cmpl and Thirdparty/
+python -m cmplServer.manageKeys add my-test         # shows the key once
+uvicorn cmplServer.main:app --host 127.0.0.1 --port 8008
+```
+
+```bash
+curl -H "X-API-Key: $KEY" http://127.0.0.1:8008/v1/info
+```
+
+Always one worker (`--workers 1`, the default): queue and results are in the memory of the process. The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
+
+## Protection of the server
+
+Users run their own models, and a model can read files (`%include`) or make a solver write files. Each problem therefore runs in a sandbox (bubblewrap): cmpl and the solvers only see the folder of the problem, CMPL and the system libraries, no other files, no network and no other processes. Time, memory, files and output are limited, and each problem gets `solverThreads` cores.
+
+The server does not start if the sandbox does not work. macOS has no bubblewrap: there `sandbox: none` allows development, but not a server for others; the limits for memory and cores do not apply either.
+
+## Tests
+
+```bash
+CMPLHOME=/path/to/cmpl python -m pytest tests                              # CMPL with HiGHS and SCIP
+CMPLSERVER_TEST_SANDBOX=none CMPLHOME=… python -m pytest tests             # without bubblewrap
+```

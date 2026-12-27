@@ -1,0 +1,31 @@
+# Configuration of the CMPL server - all settings are optional, the values shown are the defaults.
+# Another directory for this file and the API keys: environment variable CMPLSERVER_CONF_DIR
+
+#cmplHome: /opt/cmplServer/cmpl       # CMPL with bin/ and Thirdparty/, default: $CMPLHOME
+solvers: [HIGHS, SCIP, CBC, GLPK]     # offered if installed (cmpl.opt)
+
+solverThreads: 2                      # cores per problem
+#maxProblems: 4                       # problems solved at the same time, default: cores / solverThreads
+maxQueueSize: 50                      # open (waiting or running) problems of all keys
+maxOpenProblemsPerKey: 3              # default for keys without maxOpenProblems
+
+maxRunTime: 600                       # seconds per problem, default for keys without maxRunTime
+maxMemory: 4096                       # MB per process
+maxDisk: 512                          # MB of files per problem
+maxRequestSize: 20                    # MB, model and data of a request
+maxOutputSize: 5                      # MB, output of cmpl and the solver
+maxResultSize: 100                    # MB, solution and exported files
+
+maxInactivityTime: 3600               # seconds until results that have not been fetched are deleted
+keepFetched: 60                       # seconds until fetched results are deleted
+maxPollingPause: 120                  # seconds without a request until an open problem is cancelled
+serviceInterval: 30                   # seconds between two cleanups
+
+sandbox: bwrap                        # none only for development: models could read and write files of the server
+authentication: True                  # API keys, see python -m cmplServer.manageKeys --help
+#apiKeyFile: /etc/cmplServer/apiKeys.yml
+#corsOrigins: ["https://studio.example.org"]   # web apps of other addresses that may use the server
+docs: False                           # /docs and /openapi.json
+
+#logPath: /var/log/cmplServer         # default: logs/ or $CMPLSERVER_LOG_DIR
+debugging: False
