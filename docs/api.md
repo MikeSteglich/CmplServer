@@ -41,6 +41,8 @@ Times are in seconds, `maxRequestSize` in MB.
 - **Options:** everything about solving, modelling, exports and reports is possible, in `options` and in the header of the model. Options that control cmpl itself or read files are rejected with 422, e.g. `-modules`, `-config`, `-filealias`, `-i`, `-p`. `-solution` and `-cmsg` in a model are ignored, the server returns both documents anyway. If an option is given in the model and in `options`, cmpl decides as on the command line.
 - **Files written by cmpl** (`-m`, `-fm`, `-nl`, `-matrix`, `-solutionCsv`, `-solutionAscii`) need a relative name without `..` and are part of the results.
 
+**Precompiled problems:** cmpl itself (`cmpl -url`) sends the text of its precompiler as model, which already contains all included files, and names two of the `files` in `options`: `-i-extern <file>` with the info about extern data and `-i-opt <file>` with its options. All other files are data files then. Other clients do not need this.
+
 Answer: `{"id": "6f1c…", "status": "waiting", "message": "…"}`
 
 ## `POST /v1/results`
@@ -73,7 +75,7 @@ Answer: `{"id": "6f1c…", "status": "waiting", "message": "…"}`
 | `timeLimit`, `diskLimit`, `resultLimit` | a limit of the server has been exceeded |
 | `internal` | cmpl ended unexpectedly or an error of the server |
 
-`messages`, `solution` and `files` are only present if they are not empty. `messages` and `solution` are the documents that cmpl writes with `-cmsg` and `-solution`. All results stay available for `keepFetched` seconds after they have been fetched, so an answer that got lost can be requested again.
+`messages`, `solution` and `files` are only present if they are not empty. `messages` and `solution` are the documents that cmpl writes with `-cmsg` and `-solution`. The values in `solution` have 6 significant digits, with the option `-solution-digits 17` they are exact. All results stay available for `keepFetched` seconds after they have been fetched, so an answer that got lost can be requested again.
 
 ## `POST /v1/cancel`
 

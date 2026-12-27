@@ -18,10 +18,12 @@ OPTIONS = {
     'var-prod-decomp', 'bigM-bound', 'add-con-uv', 'silent', 'silent-start',
     # exports and reports: relative file name, the files are part of the results
     'm', 'fm', 'nl', 'nl-names', 'nl-format', 'matrix', 'f%', 'mps-format', 'mps-format-header', 'mps-format-sos',
-    'mps-format-qp', 'solutionCsv', 'solutionAscii', 'solutionStdOut', 'solStdOut',
+    'mps-format-qp', 'solutionCsv', 'solutionAscii', 'solutionStdOut', 'solStdOut', 'solution-digits',
 }
 # only in the header of a model
 HEADER = {'data', 'include', 'arg', 'solution', 'cmsg'}
+# only in the options of a request: problems that cmpl has precompiled itself (cmpl -url)
+PRECOMPILED = {'i-extern', 'i-opt'}
 FILE_OPTIONS = {'m', 'fm', 'nl', 'matrix', 'solutionCsv', 'solutionAscii'}
 
 MAX_FILES = 200
@@ -67,6 +69,20 @@ def checkOptions(words, where, solvers, header=False):
         if isOption(word):
             name, args = splitOption(word[1:])
             checkOption(name, args or [w for w in words[i + 1:i + 2] if not isOption(w)], where, solvers, allowed)
+
+
+def optFileOptions(text):
+    """ (line number, name, arguments) of a file written by cmpl with its options, see CmdLineOptList::writeToOptFile:
+        name;module;type;location;location;negated;priority;sepArgStart;useCount;number of arguments{;"argument";location}
+    """
+    for nr, line in enumerate(text.split('\n'), 1):
+        if not line.strip() or line[0] in '# \t':
+            continue
+        fields = re.findall(r'((?:"(?:[^"\\]|\\.)*"|[^;"])*)(?:;|$)', line)
+        if len(fields) < 10 or fields[2] not in ('1', '2') or not fields[9].isdigit():
+            raise RequestException(f'line {nr} of the file with the options is wrong')
+        args = fields[10::2][:int(fields[9])]
+        yield nr, fields[0], [re.sub(r'\\(.)', r'\1', a[1:-1]) if a[:1] == '"' else a for a in args]
 
 
 def checkOption(name, args, where, solvers, allowed):
@@ -133,10 +149,19 @@ class Problem:
             raise RequestException(f'the text of the model {model!r} is missing in files')
         if not isLocalName(model):
             raise RequestException(f'the name of the model {model!r} has to be a relative name without ..')
-        checkOptions(options, 'options', solvers)
-        for name, text in files.items():
-            if not name.lower().endswith('.cdat'):
-                checkHeader(name, text, solvers)
+        own = self.precompiledFiles(options, files)
+        checkOptions([o for i, o in enumerate(options) if i not in own], 'options', solvers)
+        if own:
+            # includes are already part of the model, all others are data files
+            checkHeader(model, files[model], solvers)
+            for i, option in own.items():
+                if option == 'i-opt':
+                    for nr, name, args in optFileOptions(files[options[i]]):
+                        checkOption(name, args, f'option {name}', solvers, OPTIONS)
+        else:
+            for name, text in files.items():
+                if not name.lower().endswith('.cdat'):
+                    checkHeader(name, text, solvers)
         self.model = model
         self.files = files
         self.options = options
@@ -144,6 +169,18 @@ class Problem:
         # name in the model -> name in the working directory
         self.aliases = {n: f'{ALIAS_DIR}/{i}{os.path.splitext(n)[1]}'
                         for i, n in enumerate(files) if not isLocalName(n)}
+
+    @staticmethod
+    def precompiledFiles(options, files):
+        """ indices of the options -i-extern and -i-opt and of their files: index -> None or, for a file, its option """
+        own = {}
+        for i, option in enumerate(options):
+            if option[1:] in PRECOMPILED and option[0] == '-':
+                name = options[i + 1] if i + 1 < len(options) else ''
+                if name not in files or not isLocalName(name):
+                    raise RequestException(f'the file {name!r} of the option {option} has to be one of files')
+                own[i], own[i + 1] = None, option[1:]
+        return own
 
     def write(self, directory):
         for sub in RESERVED:

@@ -284,3 +284,94 @@ def testSandbox(client, conf):
 def testOutputLimit(client):
     r = client.run('parameters: { i in 1..60000: echo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " + i); }\n' + INFEASIBLE)
     assert r['status'] == 'noSolution' and 1000000 < len(r['output']) < 1100000
+
+
+# ------------------------------------------------------------------ problems of cmpl -url
+
+def optLine(name, *args, type=1):
+    return ';'.join([name, '', str(type), '3', '', '0', '0', '0', '0', str(len(args)),
+                     *(f'"{a}";4' for a in args)]) + '\n'
+
+
+@pytest.mark.parametrize('line', [optLine('modules', 'x'), optLine('m', '../x.mps'), optLine('m', 'a\\"b/../x'),
+                                  optLine('solver', 'gurobi', type=2), 'solver;;3', 'x'])
+def testForbiddenOptFile(line):
+    with pytest.raises(RequestException):
+        Problem('m.cmpl', {'m.cmpl': '', 'm.opt': line}, ['-i-opt', 'm.opt'], False, ['HIGHS'])
+
+
+def testOptFile():
+    text = optLine('solver', 'highs') + optLine('opt', 'highs', 'a;"b', type=2).replace('a;"b', r'a;\"b') + optLine('m')
+    # the names of data files say nothing about their content
+    files = {'m.cmpl': '', 'm.opt': text, 'm.ext': '', 'data.txt': '%P set < 1 2 >'}
+    Problem('m.cmpl', files, ['-i-opt', 'm.opt', '-i-extern', 'm.ext'], False, ['HIGHS'])
+    for options in (['-i-opt'], ['-i-opt', 'x.opt'], ['-i-extern', '/etc/passwd'], ['-no-i-opt', 'm.opt']):
+        with pytest.raises(RequestException):
+            Problem('m.cmpl', files, options, False, ['HIGHS'])
+
+
+@pytest.fixture
+def cmpl(client, conf, tmp_path):
+    exe = os.path.join(conf['cmplHome'], 'bin', 'cmpl')
+    if '-save-key' not in subprocess.run([exe, '-h'], capture_output=True, text=True).stdout:
+        pytest.skip('this cmpl does not know -url')
+    env = {**os.environ, 'CMPLHOME': os.path.join(conf['cmplHome'], ''), 'HOME': str(tmp_path / 'home')}
+    env.pop('CMPL_API_KEY', None)
+    (tmp_path / 'home').mkdir()
+    url = client.url[:-len('/v1/')]
+
+    def run(*args, key='key-a', input='', start=False):
+        e = {**env, 'CMPL_API_KEY': key} if key else env
+        if start:
+            return subprocess.Popen([exe, *args, '-url', url], cwd=tmp_path, env=e, text=True, stdout=subprocess.PIPE)
+        return subprocess.run([exe, *args, '-url', url], cwd=tmp_path, env=e, input=input, text=True,
+                              capture_output=True, timeout=60)
+    return run
+
+
+def testCmplUrl(cmpl, tmp_path):
+    (tmp_path / 'sub').mkdir()
+    (tmp_path / 'sub/m.cmpl').write_text('%arg -solver scip\n%include con.cmpl\n' + MODEL)
+    (tmp_path / 'sub/con.cmpl').write_text('parameters: third := 1/3;\n')
+    (tmp_path / 'sub/d.cdat').write_text(DATA)
+    r = cmpl('sub/m.cmpl', '-solution', 's.xml', '-cmsg', 'c.xml', '-display', 'nonZeros', '-fm', 'out.mps')
+    assert not r.stderr and (tmp_path / 'out.mps').read_text().count('\nNAME m\n') == 1
+    r = cmpl('sub/m.cmpl', '-solution', 's.xml', '-cmsg', 'c.xml', '-display', 'nonZeros')
+    solution = (tmp_path / 's.xml').read_text()
+    assert 'value="20"' in solution and '<solverName>SCIP<' in solution and 'x[B]' in solution and 'x[A]' not in solution
+    assert '<generalStatus>normal<' in (tmp_path / 'c.xml').read_text()
+
+
+def testCmplUrlErrors(cmpl, tmp_path):
+    (tmp_path / 'm.cmpl').write_text('variables: x: real[0..5];\nobjectives: y->max;\n')
+    r = cmpl('m.cmpl', '-cmsg', 'c.xml')
+    assert r.stdout.count("symbol 'y' is not defined; at m.cmpl:2.") == 1
+    assert "symbol &apos;y&apos; is not defined" in (tmp_path / 'c.xml').read_text()
+    assert 'API key is invalid' in cmpl('m.cmpl', key='wrong').stderr
+    assert 'API key is missing' in cmpl('m.cmpl', key=None).stderr
+
+
+def testCmplSaveKey(cmpl, tmp_path):
+    (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
+    assert cmpl('-save-key', key=None, input='wrong\n').returncode == 1
+    assert cmpl('-save-key', key=None, input='key-a\n').returncode == 0
+    assert os.stat(tmp_path / 'home/.cmpl/servers').st_mode & 0o777 == 0o600
+    assert 'No solution has been found' in cmpl('m.cmpl', key=None).stdout
+    assert cmpl('-save-key', key=None, input='\n').returncode == 0
+    assert (tmp_path / 'home/.cmpl/servers').read_text() == ''
+
+
+def testCmplUrlCancel(cmpl, tmp_path):
+    (tmp_path / 'm.cmpl').write_text(HARD)
+    p = cmpl('m.cmpl', start=True)
+    end = time.time() + 20
+    while not solvers() and time.time() < end:
+        time.sleep(0.1)
+    assert solvers()
+    p.terminate()
+    out = p.communicate(timeout=5)[0]
+    assert p.returncode == -15 and 'has been cancelled' in out
+    end = time.time() + 5
+    while solvers() and time.time() < end:
+        time.sleep(0.1)
+    assert not solvers()
