@@ -1,9 +1,10 @@
 # Setting up a CMPL server
 
-`setupServer.sh` sets up a Linux server (Ubuntu 22.04/24.04, Debian 12): CMPL with HiGHS and SCIP, and the REST server as a systemd service behind nginx.
+`setupServer.sh` sets up a Linux server (Ubuntu 22.04/24.04, Debian 12): the web version of Cmpl Studio and the REST server with CMPL, HiGHS and SCIP, both behind nginx and at the same address.
 
 ```
-cmpl, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008 (one worker)
+browser                   --https--> nginx --+-- /      web app (static files of flutter build web)
+cmpl, pyCmpl, Cmpl Studio --https-->         +-- /v1/   proxy to uvicorn 127.0.0.1:8008 (one worker)
 ```
 
 ## Requirements
@@ -27,6 +28,10 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--no-tls` | no certificate, e.g. behind another proxy or for a test in the local network |
 | `--cmpl DIR` | a CMPL distribution for this system (with `bin/` and `Thirdparty/`); without it the script builds CMPL itself |
 | `--cmpl-branch B` | branch or tag of Cmpl2 for this build (default `DevCmpl3`). It must contain the option `-onServer` |
+| `--web DIR` | a web app built elsewhere (`flutter build web`); without it the script builds it from CmplIde, with Flutter in `/opt/cmplServer/flutter` |
+| `--web-branch B` | branch or tag of CmplIde for this build (default `main`). While it has no web version, the script sets up only the REST server |
+| `--flutter-version V` | Flutter for this build (default as in the workflow of CmplIde) |
+| `--no-web` | only the REST server, without the web app |
 | `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
 
 At the end the script shows a first API key, `admin`. It is also stored in `/etc/cmplServer/admin.key`, readable only by root.
@@ -37,7 +42,7 @@ Without a certificate, models, data and API keys are sent unencrypted.
 
 ## API keys
 
-Every request needs a key. Further keys, e.g. for a course or a person:
+Every request needs a key, also from the web app, which asks for it. Further keys, e.g. for a course or a person:
 
 ```bash
 sudo cmplserver-keys add course-2027 --expires 2027-03-31 --maxOpenProblems 30
@@ -62,6 +67,7 @@ cmpl model.cmpl -onServer                             # the first stored server 
 | Settings | `/etc/cmplServer/cmplServer.yml`, then `sudo systemctl restart cmplserver`. After a change of `maxRequestSize` run the script again, because nginx has this limit too |
 | Logs | `/var/log/cmplServer/` |
 | Programs | `/opt/cmplServer` (`cmpl/`, `venv/`) |
+| Web app | `/var/www/cmplserver` |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
 
 `maxMemory` is a limit per process. With little memory, reduce `maxMemory` or `maxProblems`.

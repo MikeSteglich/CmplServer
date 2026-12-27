@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Sets up a Linux server (Ubuntu 22.04/24.04, Debian 12) as CMPL server: CMPL with HiGHS and SCIP and the REST server
-# (one uvicorn worker, systemd) behind nginx.
+# Sets up a Linux server (Ubuntu 22.04/24.04, Debian 12) for CMPL: the web version of Cmpl Studio and the CMPL server
+# (REST, one uvicorn worker, CMPL with HiGHS and SCIP) - both behind nginx.
 #
-#   cmpl, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008
+#   browser                   --https--> nginx --+-- /      the web app (static files of flutter build web)
+#   cmpl, pyCmpl, Cmpl Studio --https-->         +-- /v1/   proxy to uvicorn 127.0.0.1:8008
 #
 # Usage (as root, from a checkout of this repository; for an update: git pull and the same command again - the
 # configuration and the API keys are kept):
@@ -15,6 +16,11 @@
 #   --no-tls           no certificate (e.g. behind another proxy, or for a test in the local network)
 #   --cmpl DIR         a CMPL distribution for this system (bin/, Thirdparty/) - without it CMPL is built here
 #   --cmpl-branch B    branch or tag of Cmpl2 for this build (default DevCmpl3)
+#   --web DIR          a web app built elsewhere (flutter build web) - without it the web app is built here, with
+#                      Flutter in /opt/cmplServer/flutter
+#   --web-branch B     branch or tag of CmplIde for this build (default main)
+#   --flutter-version V  the Flutter of this build (default as in the workflow of CmplIde)
+#   --no-web           only the REST server, without the web app
 #   --max-problems N   problems solved at the same time (default: cores / solverThreads)
 #
 # Everybody needs an API key. A first one (admin) is created and shown at the end.
@@ -33,15 +39,18 @@ CONF=/etc/cmplServer
 LOGS=/var/log/cmplServer
 USER_NAME=cmplserver
 PORT=8008
+WWW=/var/www/cmplserver
+FLUTTER_DIR=$BASE/flutter            # not shared with other programs, e.g. LogisticsLab on the same server
 
 DOMAINS=() EMAIL="" TLS=1 CMPL="" CMPL_BRANCH=DevCmpl3 MAX_PROBLEMS=""
+USE_WEB=1 WEB="" WEB_BRANCH=main FLUTTER_VERSION=""
 
 log()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain|--email|--cmpl|--cmpl-branch|--max-problems) [ $# -gt 1 ] || fail "$1 needs a value" ;;
+    --domain|--email|--cmpl|--cmpl-branch|--web|--web-branch|--flutter-version|--max-problems) [ $# -gt 1 ] || fail "$1 needs a value" ;;
   esac
   case "$1" in
     --domain)       DOMAINS+=("$2"); shift 2 ;;
@@ -49,8 +58,12 @@ while [ $# -gt 0 ]; do
     --no-tls)       TLS=0; shift ;;
     --cmpl)         CMPL="$2"; shift 2 ;;
     --cmpl-branch)  CMPL_BRANCH="$2"; shift 2 ;;
+    --web)          WEB="$2"; shift 2 ;;
+    --web-branch)   WEB_BRANCH="$2"; shift 2 ;;
+    --flutter-version) FLUTTER_VERSION="$2"; shift 2 ;;
+    --no-web)       USE_WEB=0; shift ;;
     --max-problems) MAX_PROBLEMS="$2"; shift 2 ;;
-    -h|--help)      sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help)      sed -n '2,32p' "$0"; exit 0 ;;
     *)              fail "unknown option $1 (--help)" ;;
   esac
 done
@@ -58,17 +71,35 @@ done
 [ "$(id -u)" = 0 ] || fail "please run as root (sudo)"
 command -v apt-get >/dev/null || fail "only for Debian/Ubuntu (apt)"
 [ -z "$CMPL" ] || [ -x "$CMPL/bin/cmpl" ] || fail "$CMPL/bin/cmpl not found"
+[ -z "$WEB" ] || [ -f "$WEB/index.html" ] || fail "$WEB/index.html not found - give the directory of flutter build web"
+[ -z "$WEB" ] || [ "$USE_WEB" = 1 ] || fail "--web and --no-web exclude each other"
 [[ "$MAX_PROBLEMS" =~ ^[0-9]*$ ]] || fail "--max-problems needs a number"
 DOMAIN="${DOMAINS[0]:-}"
 SERVER_NAME="${DOMAINS[*]:-_}"
 [ -n "$DOMAIN" ] && [ -n "$EMAIL" ] || TLS=0
 
+# tar as root takes the owners of the archive - in a container they may not exist and tar fails (Flutter)
+export TAR_OPTIONS=--no-same-owner
+# git never asks for a user and a password
+export GIT_TERMINAL_PROMPT=0
+
+# clones or updates a repository: name branch
+updateSource() {
+  if [ ! -d "$BASE/src/$1/.git" ]; then
+    mkdir -p "$BASE/src"
+    git clone -q "https://github.com/MikeSteglich/$1.git" "$BASE/src/$1"
+  fi
+  git -C "$BASE/src/$1" fetch -q origin "$2"
+  git -C "$BASE/src/$1" checkout -q --detach FETCH_HEAD
+}
+
 # ------------------------------------------------------------------ packages, user, directories
 log "Packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q nginx curl ca-certificates bubblewrap procps util-linux python3 python3-venv
+apt-get install -y -q nginx curl ca-certificates rsync bubblewrap procps util-linux python3 python3-venv
 [ -n "$CMPL" ] || apt-get install -y -q git make g++ cmake
+[ "$USE_WEB" = 0 ] || [ -n "$WEB" ] || apt-get install -y -q git unzip xz-utils
 [ "$TLS" = 0 ] || apt-get install -y -q certbot python3-certbot-nginx
 
 log "User $USER_NAME and directories"
@@ -111,12 +142,7 @@ if [ -n "$CMPL" ]; then
   cp -a "$CMPL" "$BASE/cmpl.new"
 else
   log "Building CMPL ($CMPL_BRANCH) with HiGHS and SCIP"
-  if [ ! -d "$BASE/src/Cmpl2/.git" ]; then
-    mkdir -p "$BASE/src"
-    git clone -q https://github.com/MikeSteglich/Cmpl2.git "$BASE/src/Cmpl2"
-  fi
-  git -C "$BASE/src/Cmpl2" fetch -q origin "$CMPL_BRANCH"
-  git -C "$BASE/src/Cmpl2" checkout -q --detach FETCH_HEAD
+  updateSource Cmpl2 "$CMPL_BRANCH"
   python3 "$BASE/src/Cmpl2/dist/buildDist.py" --no-ide --no-archive --stage "$BASE/cmpl.new"
 fi
 rm -rf "$BASE/cmpl.old"
@@ -130,7 +156,7 @@ log "Python environment $BASE/venv"
 "$BASE/venv/bin/pip" install -q --upgrade pip
 # from a copy: pip leaves its build files in the sources, they would get into the next installation
 SRC_COPY=$(mktemp -d)
-cp -r "$REPO/pyproject.toml" "$REPO/README.md" "$REPO/cmplServer" "$SRC_COPY/"
+cp -R "$REPO/pyproject.toml" "$REPO/README.md" "$REPO/cmplServer" "$SRC_COPY/"
 "$BASE/venv/bin/pip" install -q --upgrade --force-reinstall --no-deps "$SRC_COPY"
 "$BASE/venv/bin/pip" install -q "$SRC_COPY"
 rm -rf "$SRC_COPY"
@@ -158,6 +184,46 @@ if [ ! -s "$CONF/apiKeys.yml" ]; then
 fi
 chown "root:$USER_NAME" "$CONF"/*; chmod 640 "$CONF"/*
 [ ! -f "$ADMINKEY" ] || { chown root:root "$ADMINKEY"; chmod 600 "$ADMINKEY"; }
+
+# ------------------------------------------------------------------ web app
+if [ "$USE_WEB" = 1 ] && [ -z "$WEB" ]; then
+  log "Web app: Cmpl Studio ($WEB_BRANCH)"
+  updateSource CmplIde "$WEB_BRANCH"
+  IDE="$BASE/src/CmplIde"
+  if [ -f "$IDE/web/index.html" ]; then
+    if [ -z "$FLUTTER_VERSION" ]; then
+      FLUTTER_VERSION=$(sed -nE 's/^ *flutter-version: *"?([0-9.]+)"?.*/\1/p' "$IDE/.github/workflows/desktop.yml" | head -n 1)
+      [ -n "$FLUTTER_VERSION" ] || fail "no Flutter version found in CmplIde - give it with --flutter-version"
+    fi
+    # Flutter as a checkout of the release tag (also on arm64) - only the web part
+    if [ "$(git -C "$FLUTTER_DIR" describe --tags --exact-match 2>/dev/null)" != "$FLUTTER_VERSION" ]; then
+      log "Flutter $FLUTTER_VERSION in $FLUTTER_DIR"
+      rm -rf "$FLUTTER_DIR"
+      git clone -q --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_DIR"
+    fi
+    export PATH="$FLUTTER_DIR/bin:$PATH" FLUTTER_SUPPRESS_ANALYTICS=true CI=true   # CI: no question as root
+    flutter config --no-analytics >/dev/null
+    flutter precache --web
+    log "Building the web app"
+    rm -rf "$IDE/build/web"
+    if [ -f "$IDE/tool/buildWeb.sh" ]; then
+      (cd "$IDE" && bash tool/buildWeb.sh)
+    else
+      # --no-web-resources-cdn: CanvasKit from this server, not from www.gstatic.com (privacy)
+      (cd "$IDE" && flutter clean && flutter pub get && flutter build web --release --no-web-resources-cdn)
+    fi
+    [ -f "$IDE/build/web/index.html" ] || fail "the build of the web app has no result in $IDE/build/web"
+    WEB="$IDE/build/web"
+  else
+    echo "    CmplIde ($WEB_BRANCH) has no web version yet - only the REST server is set up"
+  fi
+fi
+if [ -n "$WEB" ]; then
+  log "Web app in $WWW"
+  mkdir -p "$WWW"
+  rsync -a --delete "$WEB/" "$WWW/"
+  chown -R root:root "$WWW"; chmod -R a+rX "$WWW"
+fi
 
 # ------------------------------------------------------------------ systemd
 log "Service cmplserver"
@@ -200,6 +266,35 @@ SIZE=$(sed -nE 's/^maxRequestSize:[[:space:]]*([0-9]+).*/\1/p' "$CONF/cmplServer
 SITE=/etc/nginx/sites-available/cmplserver
 # IPv6 only if the system has it - nginx would not start
 LISTEN6=""; [ ! -s /proc/net/if_inet6 ] || LISTEN6="listen [::]:80;"
+if [ -n "$WEB" ]; then
+  # a new version at once: the browser asks every time (ETag, 304 if unchanged), because the files of the app keep
+  # their names. Older versions of nginx do not know the types of .wasm and .mjs
+  WEB_LOCATIONS=$(cat <<'EOF'
+    location ~* \.(html|js|json|css)$ {
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+    location ~* \.wasm$ {
+        default_type application/wasm;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+    location ~* \.mjs$ {
+        default_type application/javascript;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+    # fonts for characters missing in the fonts of the app - none here: 404, not the app
+    location /fonts/fallback/ { return 404; }
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+EOF
+)
+else
+  WEB_LOCATIONS="    location / { return 404; }"
+fi
 # without TLS the site on port 80 - certbot adds 443 and the redirect afterwards
 cat > "$SITE" <<EOF
 # CMPL server - written by setupServer.sh (certbot adds the certificate)
@@ -210,12 +305,15 @@ server {
     $LISTEN6
     server_name $SERVER_NAME;
 
+    root $WWW;
+    index index.html;
+
     client_max_body_size $((SIZE + 5))m;
     gzip on;
-    gzip_types application/json;
+    gzip_types text/css application/javascript application/json application/wasm image/svg+xml;
     gzip_proxied any;
 
-    location /v1/ {
+    location ^~ /v1/ {
         limit_req zone=cmplserver burst=40 nodelay;
         limit_req_status 429;
         proxy_pass http://127.0.0.1:$PORT;
@@ -224,9 +322,7 @@ server {
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_read_timeout 60s;
     }
-    location / {
-        return 404;
-    }
+$WEB_LOCATIONS
 }
 EOF
 ln -sf "$SITE" /etc/nginx/sites-enabled/cmplserver
@@ -255,11 +351,19 @@ for i in $(seq 20); do
   sleep 1
 done
 
+if [ -n "$WEB" ]; then
+  log "Test: web app"
+  code=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "${resolve[@]}" "$scheme://$host/" || true)
+  [ "$code" = 200 ] || fail "web app: expected 200, answer $code - nginx -t, /var/log/nginx/error.log"
+  echo "    ok"
+fi
+
 url="$scheme://${DOMAIN:-$(hostname -I | awk '{print $1}')}"
 if [ -s "$ADMINKEY" ]; then
   log "API key admin (also in $ADMINKEY, readable only by root)"
   echo "    $(cat "$ADMINKEY")"
 fi
 log "Done: $url"
+[ -z "$WEB" ] || echo "    in the browser: $url - the web app asks for an API key"
 echo "    on your own computer: cmpl -url $url -save-key, then cmpl <model>.cmpl -onServer"
 [ "$TLS" = 1 ] || echo "    without a certificate models and API keys are sent unencrypted"
