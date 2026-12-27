@@ -29,14 +29,14 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--cmpl DIR` | a CMPL distribution for this system (with `bin/` and `Thirdparty/`); without it the script builds CMPL itself |
 | `--cmpl-branch B` | branch or tag of Cmpl2 for this build (default `DevCmpl3`). It must contain the option `-onServer` |
 | `--web DIR` | a web app built elsewhere (`flutter build web`); without it the script builds it from CmplIde, with Flutter in `/opt/cmplServer/flutter` |
-| `--web-branch B` | branch or tag of CmplIde for this build (default `main`). While it has no web version, the script sets up only the REST server |
+| `--web-branch B` | branch or tag of CmplIde for this build (default `main`). |
 | `--flutter-version V` | Flutter for this build (default as in the workflow of CmplIde) |
 | `--no-web` | only the REST server, without the web app |
 | `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
 
 At the end the script shows a first API key, `admin`. It is also stored in `/etc/cmplServer/admin.key`, readable only by root.
 
-Without a certificate, models, data and API keys are sent unencrypted.
+Without a certificate, models, data and API keys are sent unencrypted. The web app then also cannot save files directly to the disk: Chrome and Edge allow this only with https (or on localhost), otherwise files are saved as downloads.
 
 **Update:** `git pull` and the same command again. The configuration and the keys are kept, open problems are lost by the restart. Always give all `--domain` names again.
 
