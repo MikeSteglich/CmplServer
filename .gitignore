@@ -4,3 +4,4 @@ __pycache__/
 /logs/
 /confs/apiKeys.yml
 .venv/
+build/

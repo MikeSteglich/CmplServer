@@ -20,6 +20,10 @@ curl -H "X-API-Key: $KEY" http://127.0.0.1:8008/v1/info
 
 Always one worker (`--workers 1`, the default): queue and results are in the memory of the process. The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
 
+## Linux server
+
+`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd and a first API key, see [deploy/README.md](deploy/README.md) (German).
+
 ## Protection of the server
 
 Users run their own models, and a model can read files (`%include`) or make a solver write files. Each problem therefore runs in a sandbox (bubblewrap): cmpl and the solvers only see the folder of the problem, CMPL and the system libraries, no other files, no network and no other processes. Time, memory, files and output are limited, and each problem gets `solverThreads` cores.
