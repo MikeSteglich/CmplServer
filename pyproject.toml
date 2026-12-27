@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "cmplServer"
 description = "REST server for CMPL models"
 version = "1.0.0"
+license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
 dependencies = ["fastapi>=0.110", "uvicorn>=0.29", "PyYAML>=6"]
 

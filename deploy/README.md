@@ -1,76 +1,76 @@
-# Einen CMPL-Server einrichten
+# Setting up a CMPL server
 
-`setupServer.sh` richtet einen Linux-Server (Ubuntu 22.04/24.04, Debian 12) ein: CMPL mit HiGHS und SCIP und den REST-Server als systemd-Dienst hinter nginx.
+`setupServer.sh` sets up a Linux server (Ubuntu 22.04/24.04, Debian 12): CMPL with HiGHS and SCIP, and the REST server as a systemd service behind nginx.
 
 ```
-cmpl -url, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008 (ein Worker)
+cmpl -url, pyCmpl, Cmpl Studio --https--> nginx --- /v1/ --> uvicorn 127.0.0.1:8008 (one worker)
 ```
 
-## Voraussetzungen
+## Requirements
 
-- ein Rechner oder eine VM mit Root-Zugang, für https ein DNS-Name, der darauf zeigt, und die offenen Ports 80 und 443
-- ausgehender Zugriff auf GitHub, PyPI und Let's Encrypt
-- In einem Container (Docker, LXC) muss bubblewrap eigene User-Namespaces anlegen dürfen. Das Skript prüft das und bricht sonst ab.
+- a machine or VM with root access; for https a DNS name that points to it and the open ports 80 and 443
+- outgoing access to GitHub, PyPI and Let's Encrypt
+- In a container (Docker, LXC), bubblewrap must be allowed to create user namespaces. The script checks this and stops otherwise.
 
-## Einrichten
-
-Dieses Repository auf den Server holen und darin:
+## Setup
 
 ```bash
+git clone https://github.com/MikeSteglich/CmplServer.git
+cd CmplServer
 sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 ```
 
-| Option | Bedeutung |
+| Option | Meaning |
 |---|---|
-| `--domain NAME` | Name des Servers, auch für das Zertifikat. Mehrfach angebbar, der erste ist der Hauptname. Ohne ihn nur http über die IP-Adresse |
-| `--email ADRESSE` | für Let's Encrypt, ohne sie nur http |
-| `--no-tls` | kein Zertifikat, z. B. hinter einem anderen Proxy oder zum Test im lokalen Netz |
-| `--cmpl DIR` | eine fertige CMPL-Distribution für dieses System (mit `bin/` und `Thirdparty/`), ohne die Option baut das Skript CMPL selbst |
-| `--cmpl-branch B` | Branch oder Tag von Cmpl2 für diesen Bau (Default `DevCmpl3`) |
-| `--max-problems N` | gleichzeitige Rechnungen (Default: Kerne / `solverThreads`) |
+| `--domain NAME` | name of the server, also for the certificate. Can be given several times, the first is the main name. Without it only http, reached by the IP address |
+| `--email ADDRESS` | for Let's Encrypt, without it only http |
+| `--no-tls` | no certificate, e.g. behind another proxy or for a test in the local network |
+| `--cmpl DIR` | a CMPL distribution for this system (with `bin/` and `Thirdparty/`); without it the script builds CMPL itself |
+| `--cmpl-branch B` | branch or tag of Cmpl2 for this build (default `DevCmpl3`). It must contain the option `-url` |
+| `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
 
-Am Ende zeigt das Skript einen ersten API-Key `admin`. Er steht auch in `/etc/cmplServer/admin.key`, nur für root lesbar.
+At the end the script shows a first API key, `admin`. It is also stored in `/etc/cmplServer/admin.key`, readable only by root.
 
-Ohne Zertifikat gehen Modelle, Daten und API-Keys unverschlüsselt durchs Netz.
+Without a certificate, models, data and API keys are sent unencrypted.
 
-**Aktualisieren:** `git pull` und dasselbe Kommando noch einmal. Konfiguration und Keys bleiben erhalten, offene Rechnungen gehen beim Neustart verloren. Immer alle `--domain` wieder angeben.
+**Update:** `git pull` and the same command again. The configuration and the keys are kept, open problems are lost by the restart. Always give all `--domain` names again.
 
-## API-Keys
+## API keys
 
-Jede Anfrage braucht einen Key. Weitere Keys, z. B. je Kurs oder je Person:
+Every request needs a key. Further keys, e.g. for a course or a person:
 
 ```bash
-sudo cmplserver-keys add kurs-ws26 --expires 2027-03-31 --maxOpenProblems 30
+sudo cmplserver-keys add course-2027 --expires 2027-03-31 --maxOpenProblems 30
 sudo cmplserver-keys list
-sudo cmplserver-keys disable kurs-ws26        # enable, remove
+sudo cmplserver-keys disable course-2027        # enable, remove
 ```
 
-Der Key wird nur beim Anlegen angezeigt, in `apiKeys.yml` steht nur sein Hash. Der Server übernimmt Änderungen ohne Neustart.
+A key is shown only when it is created, `apiKeys.yml` contains only its hash. The server takes over changes without a restart.
 
-Auf dem eigenen Rechner:
+On your own computer:
 
 ```bash
-cmpl -url https://cmpl.example.org -save-key          # fragt nach dem Key und speichert ihn
-cmpl modell.cmpl -url https://cmpl.example.org
+cmpl -url https://cmpl.example.org -save-key          # asks for the key and stores it
+cmpl model.cmpl -url https://cmpl.example.org
 ```
 
-## Betrieb
+## Operation
 
 | | |
 |---|---|
-| Dienst | `systemctl status cmplserver`, `journalctl -u cmplserver -f` |
-| Einstellungen | `/etc/cmplServer/cmplServer.yml`, danach `sudo systemctl restart cmplserver`. Nach einer Änderung von `maxRequestSize` das Skript noch einmal starten, weil auch nginx die Grenze kennt |
-| Protokoll | `/var/log/cmplServer/` |
-| Programme | `/opt/cmplServer` (`cmpl/`, `venv/`) |
+| Service | `systemctl status cmplserver`, `journalctl -u cmplserver -f` |
+| Settings | `/etc/cmplServer/cmplServer.yml`, then `sudo systemctl restart cmplserver`. After a change of `maxRequestSize` run the script again, because nginx has this limit too |
+| Logs | `/var/log/cmplServer/` |
+| Programs | `/opt/cmplServer` (`cmpl/`, `venv/`) |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
 
-Speicherbedarf: höchstens etwa `maxProblems` × `maxMemory`. Bei wenig Arbeitsspeicher `maxMemory` oder `maxProblems` senken.
+`maxMemory` is a limit per process. With little memory, reduce `maxMemory` or `maxProblems`.
 
 ## Sandbox
 
-Jede Rechnung läuft in bubblewrap und sieht weder andere Dateien noch das Netz. Dafür braucht der Benutzer `cmplserver` eigene User-Namespaces:
+Each problem runs in bubblewrap and sees neither other files nor the network. For this the user `cmplserver` needs user namespaces:
 
-- **Ubuntu 24.04** erlaubt sie nur Programmen mit AppArmor-Profil. Falls nötig, legt das Skript `/etc/apparmor.d/cmplserver-bwrap` an. Das Profil gilt für `/usr/bin/bwrap` insgesamt, also auch für andere Benutzer des Rechners.
-- In der Unit fehlen `NoNewPrivileges`, `ProtectKernelTunables` und Ähnliches mit Absicht: Sie verhindern das Profil oder das eigene `/proc` der Sandbox.
+- **Ubuntu 24.04** allows them only to programs with an AppArmor profile. If necessary, the script creates `/etc/apparmor.d/cmplserver-bwrap`. The profile applies to `/usr/bin/bwrap` as a whole, so also to other users of the machine.
+- `NoNewPrivileges`, `ProtectKernelTunables` and similar settings are missing in the unit on purpose: they would prevent the profile or the `/proc` of the sandbox.
 
-Läuft die Sandbox nicht, startet der Server nicht. Die Ursache steht in `journalctl -u cmplserver`.
+If the sandbox does not work, the server does not start. The reason is shown by `journalctl -u cmplserver`.

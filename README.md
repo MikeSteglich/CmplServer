@@ -22,7 +22,7 @@ Always one worker (`--workers 1`, the default): queue and results are in the mem
 
 ## Linux server
 
-`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd and a first API key, see [deploy/README.md](deploy/README.md) (German).
+`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd and a first API key, see [deploy/README.md](deploy/README.md).
 
 ## Protection of the server
 
@@ -36,3 +36,9 @@ The server does not start if the sandbox does not work. macOS has no bubblewrap:
 CMPLHOME=/path/to/cmpl python -m pytest tests                              # CMPL with HiGHS and SCIP
 CMPLSERVER_TEST_SANDBOX=none CMPLHOME=… python -m pytest tests             # without bubblewrap
 ```
+
+## License
+
+© 2026 Mike Steglich, Technical University of Applied Sciences Wildau, Germany
+
+CmplServer is free software under the [GNU Affero General Public License v3](LICENSE) or any later version (AGPL-3.0-or-later). Anyone who offers a modified version as a network service must make the source code of the changes available to its users. CMPL and the solvers are separate programs with their own licenses.

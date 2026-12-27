@@ -37,11 +37,11 @@ PORT=8008
 DOMAINS=() EMAIL="" TLS=1 CMPL="" CMPL_BRANCH=DevCmpl3 MAX_PROBLEMS=""
 
 log()  { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nFEHLER: %s\n' "$*" >&2; exit 1; }
+fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain|--email|--cmpl|--cmpl-branch|--max-problems) [ $# -gt 1 ] || fail "$1 braucht einen Wert" ;;
+    --domain|--email|--cmpl|--cmpl-branch|--max-problems) [ $# -gt 1 ] || fail "$1 needs a value" ;;
   esac
   case "$1" in
     --domain)       DOMAINS+=("$2"); shift 2 ;;
@@ -51,27 +51,27 @@ while [ $# -gt 0 ]; do
     --cmpl-branch)  CMPL_BRANCH="$2"; shift 2 ;;
     --max-problems) MAX_PROBLEMS="$2"; shift 2 ;;
     -h|--help)      sed -n '2,28p' "$0"; exit 0 ;;
-    *)              fail "unbekannte Option $1 (--help)" ;;
+    *)              fail "unknown option $1 (--help)" ;;
   esac
 done
 
-[ "$(id -u)" = 0 ] || fail "bitte als root starten (sudo)"
-command -v apt-get >/dev/null || fail "nur fuer Debian/Ubuntu (apt)"
-[ -z "$CMPL" ] || [ -x "$CMPL/bin/cmpl" ] || fail "$CMPL/bin/cmpl fehlt"
-[[ "$MAX_PROBLEMS" =~ ^[0-9]*$ ]] || fail "--max-problems braucht eine Zahl"
+[ "$(id -u)" = 0 ] || fail "please run as root (sudo)"
+command -v apt-get >/dev/null || fail "only for Debian/Ubuntu (apt)"
+[ -z "$CMPL" ] || [ -x "$CMPL/bin/cmpl" ] || fail "$CMPL/bin/cmpl not found"
+[[ "$MAX_PROBLEMS" =~ ^[0-9]*$ ]] || fail "--max-problems needs a number"
 DOMAIN="${DOMAINS[0]:-}"
 SERVER_NAME="${DOMAINS[*]:-_}"
 [ -n "$DOMAIN" ] && [ -n "$EMAIL" ] || TLS=0
 
 # ------------------------------------------------------------------ packages, user, directories
-log "Pakete"
+log "Packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q nginx curl ca-certificates bubblewrap procps util-linux python3 python3-venv
 [ -n "$CMPL" ] || apt-get install -y -q git make g++ cmake
 [ "$TLS" = 0 ] || apt-get install -y -q certbot python3-certbot-nginx
 
-log "Benutzer $USER_NAME und Verzeichnisse"
+log "User $USER_NAME and directories"
 id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --shell /usr/sbin/nologin "$USER_NAME"
 mkdir -p "$BASE" "$CONF" "$LOGS"
 chown "$USER_NAME:$USER_NAME" "$LOGS"; chmod 750 "$LOGS"
@@ -87,7 +87,7 @@ sandboxWorks() {
 }
 if ! sandboxWorks && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
   if grep -qs '/usr/bin/bwrap' /etc/apparmor.d/* && [ ! -f /etc/apparmor.d/cmplserver-bwrap ]; then
-    fail "in /etc/apparmor.d gibt es schon ein anderes Profil fuer /usr/bin/bwrap, das den Betrieb verhindert"
+    fail "/etc/apparmor.d already contains another profile for /usr/bin/bwrap that prevents the sandbox"
   fi
   cat > /etc/apparmor.d/cmplserver-bwrap <<'EOF'
 # bubblewrap may create user namespaces - written by setupServer.sh of the CMPL server
@@ -100,17 +100,17 @@ profile cmplserver-bwrap /usr/bin/bwrap flags=(unconfined) {
 EOF
   apparmor_parser -r /etc/apparmor.d/cmplserver-bwrap
 fi
-sandboxWorks || fail "bubblewrap laeuft nicht fuer den Benutzer $USER_NAME:
+sandboxWorks || fail "bubblewrap does not work for the user $USER_NAME:
 $(runuser -u "$USER_NAME" -- bwrap --unshare-all --unshare-user --ro-bind / / --proc /proc true 2>&1)"
 echo "    ok"
 
 # ------------------------------------------------------------------ CMPL with HiGHS and SCIP
 if [ -n "$CMPL" ]; then
-  log "CMPL aus $CMPL"
+  log "CMPL from $CMPL"
   rm -rf "$BASE/cmpl.new"
   cp -a "$CMPL" "$BASE/cmpl.new"
 else
-  log "CMPL ($CMPL_BRANCH) mit HiGHS und SCIP bauen"
+  log "Building CMPL ($CMPL_BRANCH) with HiGHS and SCIP"
   if [ ! -d "$BASE/src/Cmpl2/.git" ]; then
     mkdir -p "$BASE/src"
     git clone -q https://github.com/MikeSteglich/Cmpl2.git "$BASE/src/Cmpl2"
@@ -125,7 +125,7 @@ mv "$BASE/cmpl.new" "$BASE/cmpl"
 rm -rf "$BASE/cmpl.old"
 
 # ------------------------------------------------------------------ Python environment
-log "Python-Umgebung $BASE/venv"
+log "Python environment $BASE/venv"
 [ -x "$BASE/venv/bin/python" ] || python3 -m venv "$BASE/venv"
 "$BASE/venv/bin/pip" install -q --upgrade pip
 # from a copy: pip leaves its build files in the sources, they would get into the next installation
@@ -137,7 +137,7 @@ rm -rf "$SRC_COPY"
 chown -R root:root "$BASE"; chmod -R a+rX,go-w "$BASE"
 
 # ------------------------------------------------------------------ configuration and API keys
-log "Konfiguration in $CONF"
+log "Configuration in $CONF"
 [ -f "$CONF/cmplServer.yml" ] || cp "$REPO/confs/cmplServer.yml" "$CONF/cmplServer.yml"
 [ -z "$MAX_PROBLEMS" ] || sed -i -E "s|^#?maxProblems:.*|maxProblems: $MAX_PROBLEMS|" "$CONF/cmplServer.yml"
 
@@ -151,16 +151,16 @@ chmod 755 /usr/local/sbin/cmplserver-keys
 
 ADMINKEY="$CONF/admin.key"
 if [ ! -s "$CONF/apiKeys.yml" ]; then
-  log "erster API-Key (admin)"
+  log "First API key (admin)"
   key=$(cmplserver-keys add admin | tail -n 1)
-  [ -n "$key" ] || fail "kein API-Key erzeugt"
+  [ -n "$key" ] || fail "no API key created"
   (umask 077; printf '%s\n' "$key" > "$ADMINKEY")
 fi
 chown "root:$USER_NAME" "$CONF"/*; chmod 640 "$CONF"/*
 [ ! -f "$ADMINKEY" ] || { chown root:root "$ADMINKEY"; chmod 600 "$ADMINKEY"; }
 
 # ------------------------------------------------------------------ systemd
-log "Dienst cmplserver"
+log "Service cmplserver"
 cat > /etc/systemd/system/cmplserver.service <<EOF
 [Unit]
 Description=CMPL server
@@ -236,14 +236,14 @@ nginx -t
 systemctl reload-or-restart nginx
 
 if [ "$TLS" = 1 ]; then
-  log "Zertifikat (Let's Encrypt) fuer ${DOMAINS[*]}"
+  log "Certificate (Let's Encrypt) for ${DOMAINS[*]}"
   certargs=(); for d in "${DOMAINS[@]}"; do certargs+=(-d "$d"); done
   certbot --nginx --cert-name "$DOMAIN" "${certargs[@]}" -m "$EMAIL" --agree-tos --non-interactive --redirect \
           --keep-until-expiring --expand
 fi
 
 # ------------------------------------------------------------------ test
-log "Test: Server ueber nginx"
+log "Test: server behind nginx"
 scheme=http; [ "$TLS" = 0 ] || scheme=https
 host="${DOMAIN:-127.0.0.1}"
 resolve=(); [ -z "$DOMAIN" ] || resolve=(--resolve "$DOMAIN:443:127.0.0.1" --resolve "$DOMAIN:80:127.0.0.1")
@@ -251,15 +251,15 @@ for i in $(seq 20); do
   # without a key: the server refuses the request itself
   answer=$(curl -s --noproxy '*' "${resolve[@]}" "$scheme://$host/v1/info" || true)
   case "$answer" in *'API key is missing'*) echo "    ok"; break ;; esac
-  [ "$i" -lt 20 ] || fail "unerwartete Antwort: $answer - journalctl -u cmplserver -n 50"
+  [ "$i" -lt 20 ] || fail "unexpected answer: $answer - journalctl -u cmplserver -n 50"
   sleep 1
 done
 
 url="$scheme://${DOMAIN:-$(hostname -I | awk '{print $1}')}"
 if [ -s "$ADMINKEY" ]; then
-  log "API-Key admin (auch in $ADMINKEY, nur fuer root lesbar)"
+  log "API key admin (also in $ADMINKEY, readable only by root)"
   echo "    $(cat "$ADMINKEY")"
 fi
-log "Fertig: $url"
-echo "    auf dem eigenen Rechner: cmpl -url $url -save-key, dann cmpl <modell>.cmpl -url $url"
-[ "$TLS" = 1 ] || echo "    ohne Zertifikat gehen Modelle und API-Keys unverschluesselt durchs Netz"
+log "Done: $url"
+echo "    on your own computer: cmpl -url $url -save-key, then cmpl <model>.cmpl -url $url"
+[ "$TLS" = 1 ] || echo "    without a certificate models and API keys are sent unencrypted"
