@@ -22,6 +22,13 @@
 #   --flutter-version V  the Flutter of this build (default as in the workflow of CmplIde)
 #   --no-web           only the REST server, without the web app
 #   --max-problems N   problems solved at the same time (default: cores / solverThreads)
+#   --port N           local port of the REST server behind nginx (default 8008, later the one of the last setup)
+#   --take-name        use the name although another site of nginx answers for all names (see below)
+#   --check            only check whether the setup is possible, without changing anything
+#
+# Other programs on the same server: before the first change the script checks ports, names, directories and
+# certificates and stops if something belongs to another program. Sites, certificates and settings of others are never
+# changed, and installed packages are not updated.
 #
 # Everybody needs an API key. A first one (admin) is created and shown at the end.
 #
@@ -38,19 +45,22 @@ BASE=/opt/cmplServer
 CONF=/etc/cmplServer
 LOGS=/var/log/cmplServer
 USER_NAME=cmplserver
-PORT=8008
+PORT=""
+SERVICE=/etc/systemd/system/cmplserver.service
+MARKER=$BASE/.setupServer            # these directories belong to this script
 WWW=/var/www/cmplserver
 FLUTTER_DIR=$BASE/flutter            # not shared with other programs, e.g. LogisticsLab on the same server
 
 DOMAINS=() EMAIL="" TLS=1 CMPL="" CMPL_BRANCH=DevCmpl3 MAX_PROBLEMS=""
 USE_WEB=1 WEB="" WEB_BRANCH=main FLUTTER_VERSION=""
+CHECK=0 TAKE_NAME=0
 
 log()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain|--email|--cmpl|--cmpl-branch|--web|--web-branch|--flutter-version|--max-problems) [ $# -gt 1 ] || fail "$1 needs a value" ;;
+    --domain|--email|--cmpl|--cmpl-branch|--web|--web-branch|--flutter-version|--max-problems|--port) [ $# -gt 1 ] || fail "$1 needs a value" ;;
   esac
   case "$1" in
     --domain)       DOMAINS+=("$2"); shift 2 ;;
@@ -63,7 +73,10 @@ while [ $# -gt 0 ]; do
     --flutter-version) FLUTTER_VERSION="$2"; shift 2 ;;
     --no-web)       USE_WEB=0; shift ;;
     --max-problems) MAX_PROBLEMS="$2"; shift 2 ;;
-    -h|--help)      sed -n '2,32p' "$0"; exit 0 ;;
+    --port)         PORT="$2"; shift 2 ;;
+    --take-name)    TAKE_NAME=1; shift ;;
+    --check)        CHECK=1; shift ;;
+    -h|--help)      sed -n '2,39p' "$0"; exit 0 ;;
     *)              fail "unknown option $1 (--help)" ;;
   esac
 done
@@ -74,6 +87,7 @@ command -v apt-get >/dev/null || fail "only for Debian/Ubuntu (apt)"
 [ -z "$WEB" ] || [ -f "$WEB/index.html" ] || fail "$WEB/index.html not found - give the directory of flutter build web"
 [ -z "$WEB" ] || [ "$USE_WEB" = 1 ] || fail "--web and --no-web exclude each other"
 [[ "$MAX_PROBLEMS" =~ ^[0-9]*$ ]] || fail "--max-problems needs a number"
+[[ "$PORT" =~ ^[0-9]*$ ]] || fail "--port needs a number"
 DOMAIN="${DOMAINS[0]:-}"
 SERVER_NAME="${DOMAINS[*]:-_}"
 [ -n "$DOMAIN" ] && [ -n "$EMAIL" ] || TLS=0
@@ -93,18 +107,120 @@ updateSource() {
   git -C "$BASE/src/$1" checkout -q --detach FETCH_HEAD
 }
 
+# ------------------------------------------------------------------ checks without any change
+log "Checks"
+[ -n "$PORT" ] || PORT=$(sed -nE 's/^ExecStart=.* --port ([0-9]+) .*/\1/p' "$SERVICE" 2>/dev/null || true)
+PORT=${PORT:-8008}
+
+# the site in sites-available as in Debian and Ubuntu, else (nginx of nginx.org) in conf.d
+if [ ! -d /etc/nginx ] || grep -qs 'sites-enabled' /etc/nginx/nginx.conf; then
+  SITE=/etc/nginx/sites-available/cmplserver; SITE_LINK=/etc/nginx/sites-enabled/cmplserver
+else
+  SITE=/etc/nginx/conf.d/cmplserver.conf; SITE_LINK=""
+fi
+
+# directories and files of the same name that this script has not created
+if [ ! -f "$MARKER" ]; then
+  for f in "$BASE" "$CONF" "$WWW" "$SERVICE" "$SITE" "$SITE_LINK" /usr/local/sbin/cmplserver-keys; do
+    [ -z "$f" ] || [ ! -e "$f" ] || fail "$f exists already, but not from this script"
+  done
+fi
+
+# programs that listen on a TCP port, e.g. nginx - without duplicates
+listeners() {
+  ss -Hltnp "sport = :$1" | sed -E 's/.*users:\(\("([^"]+)".*/\1/; t; s/.*/unknown/' | sort -u | tr '\n' ' '
+}
+command -v ss >/dev/null || fail "ss is missing (apt-get install iproute2)"
+for p in 80 443; do
+  used=$(listeners "$p")
+  [ -z "${used//nginx /}" ] || fail "port $p is used by: $used- only nginx can share it with other sites"
+done
+used=$(listeners "$PORT")
+if [ -n "$used" ] && ! { [ -f "$MARKER" ] && systemctl is-active -q cmplserver && grep -qs -- "--port $PORT " "$SERVICE"; }; then
+  fail "port $PORT is used by: $used- choose another one with --port"
+fi
+
+# names of the other sites of nginx: "file name" for each name, "file *" for a site that answers for all names
+otherSites() {
+  nginx -T 2>/dev/null | awk -v own1="$SITE" -v own2="${SITE_LINK:-$SITE}" -v skip="$1" '
+    /^# configuration file / { file = $4; sub(/:$/, "", file); inName = 0; next }
+    file == own1 || file == own2 || file == skip { next }
+    { sub(/#.*/, ""); gsub(/;/, " ; "); gsub(/[{}]/, " & ") }
+    { for (i = 1; i <= NF; i++) {
+        if (inName) {
+          if ($i == ";") inName = 0
+          else { n = tolower($i); gsub(/"/, "", n); print file, (n == "_" || n == "" ? "*" : n) }
+        }
+        else if ($i == "server_name") inName = 1
+        else if ($i ~ /^default(_server)?$/ && $0 ~ /(^|[ \t])listen[ \t]/) print file, "*"
+      } }' | sort -u
+}
+if command -v nginx >/dev/null; then
+  nginx -t 2>/dev/null || fail "the present configuration of nginx has errors - see nginx -t"
+  # the default site of the package may be there, it only shows the welcome page of nginx
+  DEFAULT_SITE=/etc/nginx/sites-enabled/default PRISTINE=""
+  sum=$(dpkg-query -W -f='${Conffiles}\n' nginx-common 2>/dev/null | awk '$1 == "/etc/nginx/sites-available/default" { print $2 }')
+  if [ -e "$DEFAULT_SITE" ] && [ -n "$sum" ] && [ "$(md5sum < "$DEFAULT_SITE" | cut -d' ' -f1)" = "$sum" ]; then
+    PRISTINE=$DEFAULT_SITE
+  fi
+  others=$(otherSites "$PRISTINE")
+  if [ -n "$others" ]; then
+    echo "    other sites of nginx, they stay unchanged (* = all names):"
+    printf '%s\n' "$others" | sed 's/^/      /'
+    [ -n "$DOMAIN" ] || fail "there are other sites, therefore --domain is necessary"
+  fi
+  for d in "${DOMAINS[@]}"; do
+    used=$(printf '%s\n' "$others" | awk -v d="${d,,}" '$2 == d { print $1 }')
+    [ -z "$used" ] || fail "$d belongs to another site: $used - remove the name there first or choose another name"
+  done
+  if [ "$TAKE_NAME" = 0 ] && [ ! -f "$SITE" ]; then
+    used=$(printf '%s\n' "$others" | while read -r f n; do
+      for d in "${DOMAINS[@]}"; do
+        case "$n" in
+          "*")        echo "$f" ;;
+          "~"*)       echo "$f" ;;
+          "*."*|.*)   [[ ".${d,,}" != *"${n#\*}" ]] || echo "$f" ;;
+        esac
+      done
+    done | sort -u | tr '\n' ' ')
+    [ -z "$used" ] || fail "at present ${DOMAINS[*]} may be answered by another site: $used
+If the CMPL server may have the name: --take-name. The other site then no longer answers for it."
+  fi
+fi
+
+if [ "$TLS" = 1 ]; then
+  for d in "${DOMAINS[@]}"; do
+    getent ahosts "$d" >/dev/null || fail "the name $d is not known (DNS) - necessary for the certificate"
+  done
+  # an installed certbot (e.g. by snap) is used as it is
+  if command -v certbot >/dev/null && ! grep -q '^\* nginx' <<< "$(certbot plugins 2>/dev/null)"; then
+    fail "the installed certbot has no plugin for nginx"
+  fi
+fi
+
+if [ ! -f "$MARKER" ]; then
+  free=$(df -Pm /opt | awk 'NR == 2 { print $4 }')
+  [ "$free" -ge 6000 ] || fail "only $free MB free in /opt, 6000 MB are necessary"
+fi
+echo "    ok - port $PORT, nginx site $SITE"
+if [ "$CHECK" = 1 ]; then log "Nothing has been changed (--check)"; exit 0; fi
+
 # ------------------------------------------------------------------ packages, user, directories
 log "Packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q nginx curl ca-certificates rsync bubblewrap procps util-linux python3 python3-venv
-[ -n "$CMPL" ] || apt-get install -y -q git make g++ cmake
-[ "$USE_WEB" = 0 ] || [ -n "$WEB" ] || apt-get install -y -q git unzip xz-utils
-[ "$TLS" = 0 ] || apt-get install -y -q certbot python3-certbot-nginx
+PACKAGES=(curl ca-certificates rsync bubblewrap procps util-linux python3 python3-venv)
+command -v nginx >/dev/null || PACKAGES+=(nginx)
+[ -n "$CMPL" ] || PACKAGES+=(git make g++ cmake)
+[ "$USE_WEB" = 0 ] || [ -n "$WEB" ] || PACKAGES+=(git unzip xz-utils)
+[ "$TLS" = 0 ] || command -v certbot >/dev/null || PACKAGES+=(certbot python3-certbot-nginx)
+# installed packages stay as they are, and needrestart does not restart the services of others
+NEEDRESTART_SUSPEND=1 apt-get install -y -q --no-upgrade "${PACKAGES[@]}"
 
 log "User $USER_NAME and directories"
 id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --shell /usr/sbin/nologin "$USER_NAME"
 mkdir -p "$BASE" "$CONF" "$LOGS"
+touch "$MARKER"
 chown "$USER_NAME:$USER_NAME" "$LOGS"; chmod 750 "$LOGS"
 chown "root:$USER_NAME" "$CONF"; chmod 750 "$CONF"
 
@@ -227,7 +343,7 @@ fi
 
 # ------------------------------------------------------------------ systemd
 log "Service cmplserver"
-cat > /etc/systemd/system/cmplserver.service <<EOF
+cat > "$SERVICE" <<EOF
 [Unit]
 Description=CMPL server
 After=network-online.target
@@ -263,7 +379,6 @@ systemctl restart cmplserver
 log "nginx"
 # the largest request the server accepts and a bit more, so that its own message arrives
 SIZE=$(sed -nE 's/^maxRequestSize:[[:space:]]*([0-9]+).*/\1/p' "$CONF/cmplServer.yml"); SIZE=${SIZE:-20}
-SITE=/etc/nginx/sites-available/cmplserver
 # IPv6 only if the system has it - nginx would not start
 LISTEN6=""; [ ! -s /proc/net/if_inet6 ] || LISTEN6="listen [::]:80;"
 if [ -n "$WEB" ]; then
@@ -295,6 +410,17 @@ EOF
 else
   WEB_LOCATIONS="    location / { return 404; }"
 fi
+# if something goes wrong, the previous state comes back, so that nginx works on for the other sites
+OLD_SITE=$(mktemp)
+[ ! -f "$SITE" ] || cp "$SITE" "$OLD_SITE"
+restoreSite() {
+  if [ -s "$OLD_SITE" ]; then
+    cp "$OLD_SITE" "$SITE"
+  else
+    rm -f "$SITE"; [ -z "$SITE_LINK" ] || rm -f "$SITE_LINK"
+  fi
+  if nginx -t 2>/dev/null; then systemctl reload-or-restart nginx; fi
+}
 # without TLS the site on port 80 - certbot adds 443 and the redirect afterwards
 cat > "$SITE" <<EOF
 # CMPL server - written by setupServer.sh (certbot adds the certificate)
@@ -325,18 +451,21 @@ server {
 $WEB_LOCATIONS
 }
 EOF
-ln -sf "$SITE" /etc/nginx/sites-enabled/cmplserver
-# without a name the site answers for every address, like the default site of nginx
+[ -z "$SITE_LINK" ] || ln -sf "$SITE" "$SITE_LINK"
+# without a name the site answers for every address, like the welcome page of nginx (there are no other sites then)
 [ -n "$DOMAIN" ] || rm -f /etc/nginx/sites-enabled/default
-nginx -t
+nginx -t || { restoreSite; fail "nginx does not accept the site, the previous state is restored"; }
 systemctl reload-or-restart nginx
 
 if [ "$TLS" = 1 ]; then
   log "Certificate (Let's Encrypt) for ${DOMAINS[*]}"
   certargs=(); for d in "${DOMAINS[@]}"; do certargs+=(-d "$d"); done
-  certbot --nginx --cert-name "$DOMAIN" "${certargs[@]}" -m "$EMAIL" --agree-tos --non-interactive --redirect \
-          --keep-until-expiring --expand
+  # a certificate of its own - one of another program for the same name stays unchanged
+  certbot --nginx --cert-name cmplserver "${certargs[@]}" -m "$EMAIL" --agree-tos --non-interactive --redirect \
+          --keep-until-expiring --expand ||
+    { restoreSite; fail "no certificate, the previous state of nginx is restored - see /var/log/letsencrypt"; }
 fi
+rm -f "$OLD_SITE"
 
 # ------------------------------------------------------------------ test
 log "Test: server behind nginx"

@@ -33,12 +33,33 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--flutter-version V` | Flutter for this build (default as in the workflow of CmplIde) |
 | `--no-web` | only the REST server, without the web app |
 | `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
+| `--port N` | local port of the REST server behind nginx (default 8008) |
+| `--take-name` | use the name although another site of nginx answers for all names, see below |
+| `--check` | only check whether the setup is possible, without changing anything |
 
 At the end the script shows a first API key, `admin`. It is also stored in `/etc/cmplServer/admin.key`, readable only by root.
 
 Without a certificate, models, data and API keys are sent unencrypted. The web app then also cannot save files directly to the disk: Chrome and Edge allow this only with https (or on localhost), otherwise files are saved as downloads.
 
 **Update:** `git pull` and the same command again. The configuration and the keys are kept, open problems are lost by the restart. Always give all `--domain` names again.
+
+## Other programs on the same server
+
+The CMPL server can run next to other sites and programs. First only check, nothing is changed:
+
+```bash
+sudo deploy/setupServer.sh --check --domain cmpl.example.org --email admin@example.org
+```
+
+Before the first change the script stops if
+
+- another site of nginx has the name. Remove the name there first, or choose another one.
+- another site answers for all names (`default_server`, `_`, wildcards). With `--take-name` the CMPL server gets the name, the other site keeps all the others.
+- another web server uses port 80 or 443, or another program uses port 8008 (then `--port`),
+- directories or files of the same name exist that are not from this script,
+- the present configuration of nginx has errors, a name is not known in the DNS, or less than 6 GB are free.
+
+Other sites, their certificates and the global settings of nginx stay unchanged, installed packages are not updated. The certificate has a name of its own (`cmplserver`). If nginx does not accept the new site or there is no certificate, the previous state of nginx is restored. All programs share processors and memory, limit the CMPL server with `--max-problems` if necessary.
 
 ## API keys
 
