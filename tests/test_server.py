@@ -355,15 +355,15 @@ def testCmplSaveKey(cmpl, tmp_path):
     (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
     assert cmpl('-save-key', key=None, input='wrong\n').returncode == 1
     assert cmpl('-save-key', key=None, input='key-a\n').returncode == 0
-    assert os.stat(tmp_path / 'home/.cmpl/servers').st_mode & 0o777 == 0o600
+    assert os.stat(tmp_path / 'home/.cmpl3/servers').st_mode & 0o777 == 0o600
     assert 'No solution has been found' in cmpl('m.cmpl', key=None).stdout
     assert cmpl('-save-key', key=None, input='\n').returncode == 0
-    assert (tmp_path / 'home/.cmpl/servers').read_text() == ''
+    assert (tmp_path / 'home/.cmpl3/servers').read_text() == ''
 
 
 def testCmplOnServer(cmpl, client, tmp_path):
     (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
-    servers = tmp_path / 'home/.cmpl/servers'
+    servers = tmp_path / 'home/.cmpl3/servers'
     other = 'http://127.0.0.1:1'                # nobody answers there
     solved = 'No solution has been found'
 

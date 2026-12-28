@@ -23,7 +23,7 @@ Always one worker (`--workers 1`, the default): queue and results are in the mem
 ## Use with cmpl
 
 ```bash
-cmpl -url https://cmpl.example.org -save-key        # once: asks for the API key and stores it in ~/.cmpl/servers
+cmpl -url https://cmpl.example.org -save-key        # once: asks for the API key and stores it in ~/.cmpl3/servers
 cmpl model.cmpl -onServer                           # solves the model on the default server
 cmpl model.cmpl -url https://other.example.org      # another server for this run, with the key stored for it
 ```
