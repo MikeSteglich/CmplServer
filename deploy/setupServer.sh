@@ -38,6 +38,7 @@
 # Afterwards:
 #   systemctl status cmplserver        journalctl -u cmplserver -f
 #   /etc/cmplServer/                   configuration (cmplServer.yml) and API keys (apiKeys.yml)
+#   /etc/cmplServer/legal/             legal notice and privacy policy of the web version (see deploy/README.md)
 #   /var/log/cmplServer/               logs
 #   cmplserver-keys add NAME           further API keys (also list, disable, enable, remove)
 
@@ -319,6 +320,14 @@ if [ ! -s "$CONF/apiKeys.yml" ]; then
   (umask 077; printf '%s\n' "$key" > "$ADMINKEY")
 fi
 chown "root:$USER_NAME" "$CONF"/*; chmod 640 "$CONF"/*
+# legal notice and privacy policy of the operator: not part of the web app, copied into it below
+LEGAL="$CONF/legal"
+mkdir -p "$LEGAL"; chown -R root:root "$LEGAL"; chmod 755 "$LEGAL"
+for f in impressum impressum_en datenschutz datenschutz_en; do
+  if [ -f "$LEGAL/$f.html" ] && grep -qF '[[' "$LEGAL/$f.html"; then
+    fail "$LEGAL/$f.html still contains placeholders in [[ ]]"
+  fi
+done
 [ ! -f "$ADMINKEY" ] || { chown root:root "$ADMINKEY"; chmod 600 "$ADMINKEY"; }
 
 # ------------------------------------------------------------------ web app
@@ -358,6 +367,12 @@ if [ -n "$WEB" ]; then
   log "Web app in $WWW"
   mkdir -p "$WWW"
   rsync -a --delete "$WEB/" "$WWW/"
+  for f in impressum impressum_en datenschutz datenschutz_en; do
+    [ ! -f "$LEGAL/$f.html" ] || cp "$LEGAL/$f.html" "$WWW/"
+  done
+  for f in impressum datenschutz; do
+    [ -f "$WWW/$f.html" ] || echo "    no $f.html in $LEGAL - the web app shows no link to it (see deploy/README.md)"
+  done
   chown -R root:root "$WWW"; chmod -R a+rX "$WWW"
 fi
 

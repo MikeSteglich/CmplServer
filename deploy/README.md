@@ -91,9 +91,23 @@ cmpl model.cmpl -onServer                             # the first stored server 
 | Logs | `/var/log/cmplServer/` |
 | Programs | `/opt/cmplServer` (`cmpl/`, `venv/`) |
 | Web app | `/var/www/cmplserver` |
+| Legal pages | `/etc/cmplServer/legal/`, see below |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
 
 `maxMemory` is a limit per process, `maxProcesses` per problem. `totalMemory` and `totalProcesses` apply to the server with all problems (`MemoryMax` and `TasksMax` of the service). `--max-memory` and `--max-tasks` write them to the settings, where an update keeps them; after a change by hand run the script again. With little memory, reduce `maxMemory` or `maxProblems`.
+
+## Legal notice and privacy policy
+
+Whoever offers the web version to others usually needs both. They belong to the operator and are not part of the programs. Templates and a guide are in [`legal/` of CmplIde](https://github.com/MikeSteglich/CmplIde/tree/main/legal). Put the filled pages into `/etc/cmplServer/legal/`:
+
+- `impressum.html`, `datenschutz.html`
+- `impressum_en.html`, `datenschutz_en.html` (optional)
+
+Each run of `setupServer.sh` copies them into the web app, which then shows the links. After a change of a page, either run the script again or copy the page as well:
+
+```bash
+sudo cp /etc/cmplServer/legal/*.html /var/www/cmplserver/
+```
 
 ## Sandbox
 
