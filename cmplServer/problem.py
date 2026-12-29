@@ -74,7 +74,8 @@ def checkOptions(words, where, solvers, header=False):
 
 
 def optFileOptions(text):
-    """ (line number, name, arguments) of a file written by cmpl with its options, see CmdLineOptList::writeToOptFile:
+    """ (line number, whether from the header, name, arguments) of a file written by cmpl with its options, see
+        CmdLineOptList::writeToOptFile:
         name;module;type;location;location;negated;priority;sepArgStart;useCount;number of arguments{;"argument";location}
     """
     for nr, line in enumerate(text.split('\n'), 1):
@@ -84,17 +85,18 @@ def optFileOptions(text):
         if len(fields) < 10 or fields[2] not in ('1', '2') or not fields[9].isdigit():
             raise RequestException(f'line {nr} of the file with the options is wrong')
         args = fields[10::2][:int(fields[9])]
-        yield nr, fields[0], [re.sub(r'\\(.)', r'\1', a[1:-1]) if a[:1] == '"' else a for a in args]
+        yield nr, fields[2] == '2', fields[0], [re.sub(r'\\(.)', r'\1', a[1:-1]) if a[:1] == '"' else a for a in args]
 
 
 def checkOption(name, args, where, solvers, allowed):
+    """ solvers: names of the solvers that can be chosen, None: the option solver is without effect """
     if name in ('xlsdata', 'xdat'):
         raise RequestException(f'{where}: the server does not read Excel files. The client has to convert XlsData to '
                                f'CmplData and to replace %xlsdata by %data.')
     if name not in allowed:
         raise RequestException(f'{where}: the option {name} is not possible on a CMPL server')
     # options for solvers the server does not have (opt) are without effect
-    if name == 'solver' and args and args[0].upper() not in solvers:
+    if name == 'solver' and solvers is not None and args and args[0].upper() not in solvers:
         raise RequestException(f'{where}: the server does not offer the solver {args[0]}, only {", ".join(solvers)}')
     if name in FILE_OPTIONS and args and (not isLocalName(args[0]) or args[0].split('/')[0] in RESERVED):
         raise RequestException(f'{where}: {name} only with a relative file name without ..')
@@ -152,18 +154,22 @@ class Problem:
         if not isLocalName(model):
             raise RequestException(f'the name of the model {model!r} has to be a relative name without ..')
         own = self.precompiledFiles(options, files)
-        checkOptions([o for i, o in enumerate(options) if i not in own], 'options', solvers)
+        words = [o for i, o in enumerate(options) if i not in own]
+        checkOptions(words, 'options', solvers)
+        optFile = [o for i, option in own.items() if option == 'i-opt' for o in optFileOptions(files[options[i]])]
+        # -solver goes before %solver, so that the solver in the model doesn't matter then
+        given = any(re.match(r'-solver(=|$)', w) for w in words) \
+            or any(name == 'solver' and args and not header for _, header, name, args in optFile)
+        headerSolvers = None if given else solvers
         if own:
             # includes are already part of the model, all others are data files
-            checkHeader(model, files[model], solvers)
-            for i, option in own.items():
-                if option == 'i-opt':
-                    for nr, name, args in optFileOptions(files[options[i]]):
-                        checkOption(name, args, f'option {name}', solvers, OPTIONS)
+            checkHeader(model, files[model], headerSolvers)
+            for _, header, name, args in optFile:
+                checkOption(name, args, f'option {name}', headerSolvers if header else solvers, OPTIONS)
         else:
             for name, text in files.items():
                 if not name.lower().endswith('.cdat'):
-                    checkHeader(name, text, solvers)
+                    checkHeader(name, text, headerSolvers)
         self.model = model
         self.files = files
         self.options = options

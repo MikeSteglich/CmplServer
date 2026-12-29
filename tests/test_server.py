@@ -281,6 +281,19 @@ def testFileNames(name):
         Problem('m.cmpl', {'m.cmpl': '', name: ''}, [], False, ['HIGHS'])
 
 
+def testSolverOfCommandLine():
+    """ -solver goes before %solver, therefore a solver in the model that the server does not have is no error then """
+    def problem(options, model='%arg -solver gurobi', **files):
+        return Problem('m.cmpl', {'m.cmpl': model, **files}, options, False, ['HIGHS', 'SCIP'])
+    problem(['-solver', 'scip'])
+    problem(['-solver=scip'], '%solver gurobi')
+    given, header = ('solver;"";%d;"";"";0;0;0;0;1;"%s";""\n' % o for o in ((1, 'scip'), (2, 'gurobi')))
+    problem(['-i-opt', 'o'], '', o=given + header)
+    for options, files in ((['-solver', 'cplex'], {}), (['-solver-threads', '1'], {}), (['-i-opt', 'o'], {'o': header})):
+        with pytest.raises(RequestException):
+            problem(options, **files)
+
+
 def testAllowedOptions():
     Problem('m.cmpl', {'m.cmpl': '%display=nonZeros\n%no-ordered\n%data\n%data: N set\n%opt cplex x=-1\n%arg -m a/x.mps'},
             ['-int-relax', '-solver=scip', '-big-M', '-5'], False, ['HIGHS', 'SCIP'])
@@ -449,6 +462,11 @@ def testCmplUrl(cmpl, tmp_path):
             assert (tmp_path / n).read_text() == (tmp_path / (n + '1')).read_text()
     else:
         assert 'value="20"' in solution and '<generalStatus>normal<' in (tmp_path / 'c').read_text()
+    # -solver goes before %solver, also if the server does not have the solver in the model
+    (tmp_path / 'g.cmpl').write_text('%arg -solver gurobi\n' + MODEL)
+    (tmp_path / 'd.cdat').write_text(DATA)
+    r = cmpl('g.cmpl', '-solver', 'highs', '-solution', 'g')
+    assert 'HIGHS' in (tmp_path / 'g').read_text(), r.stderr
 
 
 def testCmplUrlErrors(cmpl, tmp_path):
