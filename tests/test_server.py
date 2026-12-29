@@ -296,7 +296,7 @@ def testSolverOfCommandLine():
 
 def testAllowedOptions():
     Problem('m.cmpl', {'m.cmpl': '%display=nonZeros\n%no-ordered\n%data\n%data: N set\n%opt cplex x=-1\n%arg -m a/x.mps'},
-            ['-int-relax', '-solver=scip', '-big-M', '-5'], False, ['HIGHS', 'SCIP'])
+            ['-int-relax', '-solver=scip', '-big-M', '-5', '-strict-dist', '0.01'], False, ['HIGHS', 'SCIP'])
 
 
 def testHeaderLines():

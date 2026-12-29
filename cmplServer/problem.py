@@ -10,6 +10,7 @@ from .errors import RequestException
 # -readfile or -p, stays with the server. This list gives clear messages - the protection is the sandbox.
 OPTIONS = {
     'solver', 'opt', 'solver-threads', 'display', 'obj', 'int-relax', 'threads', 'ordered', 'remodel', 'big-M',
+    'strict-dist',
     'int-out-of-range', 'echoduration', 'name-prefix-separator', 'name-prefix-after', 'nameprefix', 'namesep',
     'allow-new-public', 'allow-new-const', 'compat-linenamepref', 'compat-cbsymbols', 'compat-cbh-assign',
     'warn-insert-eos', 'warn-unused', 'mark-used', 'assert-array-sub', 'read-all',
