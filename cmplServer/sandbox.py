@@ -28,7 +28,9 @@ def command(conf, directory, arguments, cores=None):
                 cmd += ['--ro-bind', d, d]
         cmd += ['--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind', home, '/cmpl',
                 '--bind', directory, '/work', '--bind', os.path.join(directory, '_tmp'), '/tmp',
-                '--proc', '/proc', '--dev', '/dev', '--chdir', '/work', '--', '/cmpl/bin/cmpl', *arguments]
+                '--proc', '/proc', '--dev', '/dev', '--chdir', '/work', '--',
+                # within the user namespace of bwrap, so that only the processes of this problem count
+                'prlimit', f"--nproc={int(conf['maxProcesses'])}", '--', '/cmpl/bin/cmpl', *arguments]
     else:
         env = {**ENVIRONMENT, 'PATH': os.environ.get('PATH', os.defpath), 'HOME': os.path.join(directory, '_tmp'),
                'TMPDIR': os.path.join(directory, '_tmp'), 'CMPLHOME': home + os.sep}
@@ -39,6 +41,8 @@ def command(conf, directory, arguments, cores=None):
         mb = 1024 * 1024
         cmd = ['prlimit', f"--as={int(conf['maxMemory']) * mb}", f"--fsize={int(conf['maxDisk']) * mb}", '--core=0',
                '--nofile=1024', '--', *cmd]
+        # if the memory of the service is used up (MemoryMax), the system ends a solver and not the server
+        cmd = ['choom', '-n', '500', '--', *cmd]
         if cores:
             cmd = ['taskset', '-c', ','.join(map(str, cores)), *cmd]
     return cmd, env

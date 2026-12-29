@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -165,6 +166,11 @@ class JobManager:
         if stop:
             self.__finish(job, *stop)
             return
+        if diskUsage(directory) > self.conf['maxDisk'] * MB:
+            self.__finish(job, 'error', f"the files of the problem are larger than {self.conf['maxDisk']} MB", 'diskLimit')
+            return
+        if os.path.islink(os.path.join(directory, RESULT_DIR)):
+            raise RequestException('the folder of the results has been replaced')
         messages = problem.names(readText(os.path.join(directory, RESULT_DIR, 'messages.xml')) or '')
         solution = problem.names(readText(os.path.join(directory, RESULT_DIR, 'solution.xml')) or '')
         files = createdFiles(directory, inputs)
@@ -269,9 +275,9 @@ class JobManager:
 
 def readText(path):
     try:
-        # not through links - a model could have placed one
-        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding='utf-8', errors='replace') as f:
-            return f.read()
+        # not through links - a model could have placed one. A pipe would block without O_NONBLOCK
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding='utf-8', errors='replace') as f:
+            return f.read() if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
     except OSError:
         return None
 
@@ -318,7 +324,10 @@ def killTree(process):
 
 
 def descendants(root):
-    r = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True)
+    try:
+        r = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True)
+    except OSError:
+        return []                       # no further process possible: bwrap ends the others with the first one
     children = {}
     for line in r.stdout.splitlines():
         pid, parent = map(int, line.split())

@@ -18,6 +18,7 @@ import yaml
 from cmplServer.apiKeys import hashKey
 from cmplServer.config import loadConfig
 from cmplServer.errors import RequestException
+from cmplServer.jobs import createdFiles
 from cmplServer.main import createApp
 from cmplServer.problem import Problem, headerLines
 
@@ -281,6 +282,13 @@ def testSandbox(client, conf):
     assert not os.path.exists(os.path.join(conf['cmplHome'], 'bin', 'written.log'))
 
 
+def testReadText(tmp_path):
+    os.mkfifo(tmp_path / 'pipe')
+    (tmp_path / 'text').write_text('x')
+    (tmp_path / 'link').symlink_to(tmp_path / 'text')
+    assert createdFiles(str(tmp_path), set()) == {'text': 'x'}      # without waiting for a writer
+
+
 def testOutputLimit(client):
     r = client.run('parameters: { i in 1..60000: echo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " + i); }\n' + INFEASIBLE)
     assert r['status'] == 'noSolution' and 1000000 < len(r['output']) < 1100000
@@ -384,14 +392,14 @@ def testCmplOnServer(cmpl, client, tmp_path):
     assert other in r.stdout and solved not in r.stdout and 'CMPL server: ' in r.stderr
     assert solved in cmpl('m.cmpl', '-onServer', key=None).stdout
 
-    # the command line goes before the header of the model
+    # an address in the header of the model is an error, there the command line goes before the header
     (tmp_path / 'u.cmpl').write_text(f'%arg -url {other}\n' + INFEASIBLE)
     (tmp_path / 'o.cmpl').write_text('%arg -onServer\n' + INFEASIBLE)
-    assert client.url[:-4] in onServer(model='u.cmpl').stdout
-    assert other in cmpl('u.cmpl', server=()).stdout
+    for r in onServer(model='u.cmpl'), cmpl('u.cmpl', server=()):
+        assert 'CMPL server' not in r.stdout and '-url is not allowed in the cmpl header' in r.stderr
     assert client.url[:-4] in cmpl('o.cmpl', server=()).stdout
     assert other in cmpl('o.cmpl', server=('-url', other)).stdout
-    for args in ('u.cmpl', '-no-url'), ('o.cmpl', '-no-onServer'), ('o.cmpl', '-no-url'):
+    for args in ('m.cmpl', '-no-url'), ('o.cmpl', '-no-onServer'), ('o.cmpl', '-no-url'):
         r = cmpl(*args, server=())
         assert 'CMPL server' not in r.stdout and solved in r.stdout
 

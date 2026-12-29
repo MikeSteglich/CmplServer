@@ -21,6 +21,10 @@ DEFAULTS = {
     'maxOpenProblemsPerKey': 3,
     'maxRunTime': 600,              # seconds
     'maxMemory': 4096,              # MB per process
+    'maxProcesses': 100,            # processes and threads per problem
+    # limits of the service with all problems, only read by deploy/setupServer.sh for the systemd unit
+    'totalMemory': None,            # e.g. 12G or 60%, default: 75%
+    'totalProcesses': None,         # default: 200 + 100 per problem solved at the same time
     'maxDisk': 512,                 # MB per problem
     'maxRequestSize': 20,           # MB
     'maxOutputSize': 5,             # MB, output of cmpl and the solver

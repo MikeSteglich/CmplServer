@@ -22,6 +22,9 @@
 #   --flutter-version V  the Flutter of this build (default as in the workflow of CmplIde)
 #   --no-web           only the REST server, without the web app
 #   --max-problems N   problems solved at the same time (default: cores / solverThreads)
+#   --max-memory M     memory of the CMPL server with all solvers, e.g. 12G or 60% (default: 75% of the memory)
+#   --max-tasks N      processes and threads of the CMPL server with all solvers (default: 200 + 100 per problem that can
+#                      be solved at the same time)
 #   --port N           local port of the REST server behind nginx (default 8008, later the one of the last setup)
 #   --take-name        use the name although another site of nginx answers for all names (see below)
 #   --check            only check whether the setup is possible, without changing anything
@@ -51,7 +54,7 @@ MARKER=$BASE/.setupServer            # these directories belong to this script
 WWW=/var/www/cmplserver
 FLUTTER_DIR=$BASE/flutter            # not shared with other programs, e.g. LogisticsLab on the same server
 
-DOMAINS=() EMAIL="" TLS=1 CMPL="" CMPL_BRANCH=DevCmpl3 MAX_PROBLEMS=""
+DOMAINS=() EMAIL="" TLS=1 CMPL="" CMPL_BRANCH=DevCmpl3 MAX_PROBLEMS="" MAX_MEMORY="" MAX_TASKS=""
 USE_WEB=1 WEB="" WEB_BRANCH=main FLUTTER_VERSION=""
 CHECK=0 TAKE_NAME=0
 
@@ -60,7 +63,7 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain|--email|--cmpl|--cmpl-branch|--web|--web-branch|--flutter-version|--max-problems|--port) [ $# -gt 1 ] || fail "$1 needs a value" ;;
+    --domain|--email|--cmpl|--cmpl-branch|--web|--web-branch|--flutter-version|--max-problems|--max-memory|--max-tasks|--port) [ $# -gt 1 ] || fail "$1 needs a value" ;;
   esac
   case "$1" in
     --domain)       DOMAINS+=("$2"); shift 2 ;;
@@ -73,10 +76,12 @@ while [ $# -gt 0 ]; do
     --flutter-version) FLUTTER_VERSION="$2"; shift 2 ;;
     --no-web)       USE_WEB=0; shift ;;
     --max-problems) MAX_PROBLEMS="$2"; shift 2 ;;
+    --max-memory)   MAX_MEMORY="$2"; shift 2 ;;
+    --max-tasks)    MAX_TASKS="$2"; shift 2 ;;
     --port)         PORT="$2"; shift 2 ;;
     --take-name)    TAKE_NAME=1; shift ;;
     --check)        CHECK=1; shift ;;
-    -h|--help)      sed -n '2,39p' "$0"; exit 0 ;;
+    -h|--help)      sed -n '2,42p' "$0"; exit 0 ;;
     *)              fail "unknown option $1 (--help)" ;;
   esac
 done
@@ -87,6 +92,9 @@ command -v apt-get >/dev/null || fail "only for Debian/Ubuntu (apt)"
 [ -z "$WEB" ] || [ -f "$WEB/index.html" ] || fail "$WEB/index.html not found - give the directory of flutter build web"
 [ -z "$WEB" ] || [ "$USE_WEB" = 1 ] || fail "--web and --no-web exclude each other"
 [[ "$MAX_PROBLEMS" =~ ^[0-9]*$ ]] || fail "--max-problems needs a number"
+isMemory() { [[ "$1" =~ ^[1-9][0-9]*[MG]$ || "$1" =~ ^[1-9][0-9]?%$ ]]; }
+[ -z "$MAX_MEMORY" ] || isMemory "$MAX_MEMORY" || fail "--max-memory needs a size like 12G or 6000M or a part like 60%"
+[[ "$MAX_TASKS" =~ ^([1-9][0-9]*)?$ ]] || fail "--max-tasks needs a number"
 [[ "$PORT" =~ ^[0-9]*$ ]] || fail "--port needs a number"
 DOMAIN="${DOMAINS[0]:-}"
 SERVER_NAME="${DOMAINS[*]:-_}"
@@ -281,7 +289,19 @@ chown -R root:root "$BASE"; chmod -R a+rX,go-w "$BASE"
 # ------------------------------------------------------------------ configuration and API keys
 log "Configuration in $CONF"
 [ -f "$CONF/cmplServer.yml" ] || cp "$REPO/confs/cmplServer.yml" "$CONF/cmplServer.yml"
-[ -z "$MAX_PROBLEMS" ] || sed -i -E "s|^#?maxProblems:.*|maxProblems: $MAX_PROBLEMS|" "$CONF/cmplServer.yml"
+# setting value: replaces the line of the setting, also a commented one, or appends it
+setting() {
+  if grep -qE "^#?$1:" "$CONF/cmplServer.yml"; then
+    sed -i -E "s|^#?$1:.*|$1: $2|" "$CONF/cmplServer.yml"
+  else
+    printf '%s: %s\n' "$1" "$2" >> "$CONF/cmplServer.yml"
+  fi
+}
+# value of a setting, empty: not set
+settingOf() { sed -nE "s/^$1:[[:space:]]*[\"']?([0-9]+[MG%]?).*/\1/p" "$CONF/cmplServer.yml" | tail -n 1; }
+[ -z "$MAX_PROBLEMS" ] || setting maxProblems "$MAX_PROBLEMS"
+[ -z "$MAX_MEMORY" ] || setting totalMemory "$MAX_MEMORY"
+[ -z "$MAX_TASKS" ] || setting totalProcesses "$MAX_TASKS"
 
 cat > /usr/local/sbin/cmplserver-keys <<EOF
 #!/bin/sh
@@ -342,7 +362,16 @@ if [ -n "$WEB" ]; then
 fi
 
 # ------------------------------------------------------------------ systemd
-log "Service cmplserver"
+MAX_MEMORY=$(settingOf totalMemory); MAX_MEMORY=${MAX_MEMORY:-75%}
+isMemory "$MAX_MEMORY" || fail "totalMemory in $CONF/cmplServer.yml needs a size like 12G or a part like 60%"
+MAX_TASKS=$(settingOf totalProcesses)
+if [ -z "$MAX_TASKS" ]; then
+  # at most as many problems as cores, if nothing else is set
+  n=$(settingOf maxProblems)
+  MAX_TASKS=$((200 + 100 * ${n:-$(nproc)}))
+fi
+[[ "$MAX_TASKS" =~ ^[0-9]+$ ]] || fail "totalProcesses in $CONF/cmplServer.yml needs a number"
+log "Service cmplserver (memory $MAX_MEMORY, $MAX_TASKS processes)"
 cat > "$SERVICE" <<EOF
 [Unit]
 Description=CMPL server
@@ -356,12 +385,17 @@ WorkingDirectory=/
 Environment=CMPLHOME=$BASE/cmpl
 Environment=CMPLSERVER_CONF_DIR=$CONF
 Environment=CMPLSERVER_LOG_DIR=$LOGS
+# no access log: nginx logs the requests and deletes its logs after some time, the journal would keep the IP addresses
 # exactly one worker: the queue and the results are kept in its memory
-ExecStart=$BASE/venv/bin/uvicorn cmplServer.main:app --host 127.0.0.1 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+ExecStart=$BASE/venv/bin/uvicorn cmplServer.main:app --host 127.0.0.1 --port $PORT --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=on-failure
 RestartSec=5
 # a solver that needs too much memory must not end the server
 OOMPolicy=continue
+# limits for the server with all solvers, so that other programs on this machine can go on working
+MemoryMax=$MAX_MEMORY
+MemorySwapMax=0
+TasksMax=$MAX_TASKS
 # bubblewrap protects the system from the models. NoNewPrivileges would prevent its AppArmor profile, ProtectKernel*,
 # ProtectProc and ProcSubset its own /proc
 ProtectSystem=full

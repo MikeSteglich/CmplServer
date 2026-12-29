@@ -9,8 +9,13 @@ solverThreads: 2                      # cores per problem
 maxQueueSize: 50                      # open (waiting or running) problems of all keys
 maxOpenProblemsPerKey: 3              # default for keys without maxOpenProblems
 
+# limits of the server with all problems - after a change run deploy/setupServer.sh again, it writes them to the service
+#totalMemory: 75%                     # part of the memory or a size like 12G
+#totalProcesses: 1000                 # processes and threads, default: 200 + 100 per problem solved at the same time
+
 maxRunTime: 600                       # seconds per problem, default for keys without maxRunTime
 maxMemory: 4096                       # MB per process
+maxProcesses: 100                     # processes and threads per problem
 maxDisk: 512                          # MB of files per problem
 maxRequestSize: 20                    # MB, model and data of a request
 maxOutputSize: 5                      # MB, output of cmpl and the solver

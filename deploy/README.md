@@ -33,6 +33,8 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--flutter-version V` | Flutter for this build (default as in the workflow of CmplIde) |
 | `--no-web` | only the REST server, without the web app |
 | `--max-problems N` | problems solved at the same time (default: cores / `solverThreads`) |
+| `--max-memory M` | memory of the server with all solvers, e.g. `12G` or `60%` (default `75%` of the memory). If it is used up, the system ends a solver, not the server |
+| `--max-tasks N` | processes and threads of the server with all solvers (default: 200 + 100 for each problem that can be solved at the same time) |
 | `--port N` | local port of the REST server behind nginx (default 8008) |
 | `--take-name` | use the name although another site of nginx answers for all names, see below |
 | `--check` | only check whether the setup is possible, without changing anything |
@@ -59,7 +61,7 @@ Before the first change the script stops if
 - directories or files of the same name exist that are not from this script,
 - the present configuration of nginx has errors, a name is not known in the DNS, or less than 6 GB are free.
 
-Other sites, their certificates and the global settings of nginx stay unchanged, installed packages are not updated. The certificate has a name of its own (`cmplserver`). If nginx does not accept the new site or there is no certificate, the previous state of nginx is restored. All programs share processors and memory, limit the CMPL server with `--max-problems` if necessary.
+Other sites, their certificates and the global settings of nginx stay unchanged, installed packages are not updated. The certificate has a name of its own (`cmplserver`). If nginx does not accept the new site or there is no certificate, the previous state of nginx is restored. All programs share processors and memory, limit the CMPL server with `--max-problems`, `--max-memory` and `--max-tasks` if necessary.
 
 ## API keys
 
@@ -91,7 +93,7 @@ cmpl model.cmpl -onServer                             # the first stored server 
 | Web app | `/var/www/cmplserver` |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
 
-`maxMemory` is a limit per process. With little memory, reduce `maxMemory` or `maxProblems`.
+`maxMemory` is a limit per process, `maxProcesses` per problem. `totalMemory` and `totalProcesses` apply to the server with all problems (`MemoryMax` and `TasksMax` of the service). `--max-memory` and `--max-tasks` write them to the settings, where an update keeps them; after a change by hand run the script again. With little memory, reduce `maxMemory` or `maxProblems`.
 
 ## Sandbox
 
