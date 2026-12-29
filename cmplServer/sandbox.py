@@ -51,7 +51,7 @@ def command(conf, directory, arguments, cores=None):
 def check(conf, directory):
     """ runs cmpl once - its version; an error stops the start of the server, e.g. if the system forbids bwrap """
     os.makedirs(os.path.join(directory, '_tmp'), exist_ok=True)
-    cmd, env = command(conf, directory, ['-v'])
+    cmd, env = command(conf, directory, ['-v', '-h'])
     if not shutil.which(cmd[0]):
         raise ServerException(f'{cmd[0]} is not installed')
     try:
@@ -60,6 +60,9 @@ def check(conf, directory):
         raise ServerException('cmpl does not answer')
     for line in r.stdout.splitlines():
         if line.startswith('CMPL version:'):
+            if ' -cmsg-xml ' not in r.stdout:
+                raise ServerException('this cmpl is too old for the server, it does not write its results as JSON - '
+                                      'update cmpl, see deploy/README.md')
             return line.split(':', 1)[1].strip()
     hint = ' - Ubuntu 23.10 and later need an AppArmor profile for bwrap, see deploy/README.md' \
         if conf['sandbox'] == 'bwrap' and 'bwrap' in r.stderr else ''

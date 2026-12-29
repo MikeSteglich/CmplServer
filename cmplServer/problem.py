@@ -21,7 +21,7 @@ OPTIONS = {
     'mps-format-qp', 'solutionCsv', 'solutionAscii', 'solutionStdOut', 'solStdOut', 'solution-digits',
 }
 # only in the header of a model
-HEADER = {'data', 'include', 'arg', 'solution', 'cmsg'}
+HEADER = {'data', 'include', 'arg', 'solution', 'solution-xml', 'cmsg', 'cmsg-xml'}
 # only in the options of a request: problems that cmpl has precompiled itself (cmpl -url)
 PRECOMPILED = {'i-extern', 'i-opt'}
 FILE_OPTIONS = {'m', 'fm', 'nl', 'matrix', 'solutionCsv', 'solutionAscii'}
@@ -29,6 +29,8 @@ FILE_OPTIONS = {'m', 'fm', 'nl', 'matrix', 'solutionCsv', 'solutionAscii'}
 MAX_FILES = 200
 ALIAS_DIR = '_files'            # files whose names lie outside of the working directory
 RESULT_DIR = '_results'         # messages and solution of cmpl
+MESSAGES, MESSAGES_XML = f'{RESULT_DIR}/messages.json', f'{RESULT_DIR}/messages.xml'
+SOLUTION, SOLUTION_XML = f'{RESULT_DIR}/solution.json', f'{RESULT_DIR}/solution.xml'
 RESERVED = {ALIAS_DIR, RESULT_DIR, '_tmp'}
 
 
@@ -140,7 +142,7 @@ def checkHeader(name, text, solvers):
 class Problem:
     """ request of /v1/solve """
 
-    def __init__(self, model, files, options, check, solvers):
+    def __init__(self, model, files, options, check, solvers, json=False):
         for name in files:
             checkName(name)
         if len(files) > MAX_FILES:
@@ -166,6 +168,7 @@ class Problem:
         self.files = files
         self.options = options
         self.check = check
+        self.json = json                # messages and solution as JSON, otherwise in the XML format of the first version
         # name in the model -> name in the working directory
         self.aliases = {n: f'{ALIAS_DIR}/{i}{os.path.splitext(n)[1]}'
                         for i, n in enumerate(files) if not isLocalName(n)}
@@ -195,12 +198,15 @@ class Problem:
             raise RequestException('a file and a folder have the same name')
 
     def arguments(self):
-        """ arguments of cmpl - those of the server at the end of a command line precede those of a model """
-        args = [self.model, *self.options, '-cmsg', f'{RESULT_DIR}/messages.xml']
+        """ arguments of cmpl - those of the server at the end of a command line precede those of a model
+
+            The JSON documents are always written, the server needs them for the status. The XML documents are also
+            given if they are not wanted, because the model could contain these options with another name. """
+        args = [self.model, *self.options, '-cmsg', MESSAGES, '-cmsg-xml', MESSAGES_XML]
         if self.check:
             args += ['-modules', 'check-only', '-no-warn-unused']
         else:
-            args += ['-solution', f'{RESULT_DIR}/solution.xml']
+            args += ['-solution', SOLUTION, *(['-no-solution-xml'] if self.json else ['-solution-xml', SOLUTION_XML])]
         if self.aliases:
             args += ['-filealias', *(f'{n}={a}' for n, a in self.aliases.items())]
         return args
@@ -210,3 +216,13 @@ class Problem:
         for name, alias in self.aliases.items():
             text = text.replace(alias, name)
         return text
+
+    def namesIn(self, value):
+        """ the same for all texts of a JSON value """
+        if not self.aliases:
+            return value
+        if isinstance(value, dict):
+            return {k: self.namesIn(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.namesIn(v) for v in value]
+        return self.names(value) if isinstance(value, str) else value

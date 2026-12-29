@@ -121,6 +121,29 @@ def testSolution(client):
     assert 'files' not in r
 
 
+def testJson(client):
+    assert client('info')[1]['resultFormats'] == ['xml', 'json']
+    r = client.run(MODEL, {'d.cdat': DATA}, resultFormat='json')
+    assert r['status'] == 'solution' and 'files' not in r and '_results' not in r['output']
+    m, s = r['messages'], r['solution']
+    assert (m['format'], m['formatVersion'], m['status'], m['messages']) == ('CmplMessages', 2, 'ok', [])
+    assert (s['format'], s['formatVersion'], s['status'], s['model']['name']) == ('CmplSolution', 2, 'optimal', 'm.cmpl')
+    assert s['solutions'][0]['objectiveValue'] == 20
+    assert client.run(INFEASIBLE, resultFormat='json')['solution']['status'] == 'infeasible'
+    # names of files outside of the model folder, errors and fatal errors
+    r = client.run('%data ../x/d.cdat\nparameters: echo(b);\n', {'../x/d.cdat': '%b < 5 >\n%z[Q] < 1 >\n'}, resultFormat='json')
+    e = r['messages']['messages'][0]
+    assert r['status'] == 'error' and e['location']['file'] == '../x/d.cdat' and e['location']['line'] == 2, e
+    assert e['calledFrom'][0]['file'] == 'm.cmpl' and '_files' not in json.dumps(r)
+    r = client.run('%data missing.cdat\n' + INFEASIBLE, resultFormat='json')
+    assert (r['status'], r['reason'], r['messages']['messages'][0]['type']) == ('error', 'cmpl', 'fatal')
+    assert 'missing.cdat' in r['message']
+    # options in the model do not change where the documents are written
+    r = client.run('%arg -solution a.json -solution-xml a.xml -cmsg b.json -cmsg-xml b.xml\n' + INFEASIBLE, resultFormat='json')
+    assert r['status'] == 'noSolution' and 'files' not in r
+    assert client('solve', {'model': 'm', 'files': {'m': ''}, 'resultFormat': 'text'})[0] == 422
+
+
 def testScip(client):
     r = client.run('variables: x,y: real[0..4];\nobjectives: x+y->max;\nconstraints: x*x+y*y<=8;\n')
     assert r['status'] == 'solution' and '<solverName>SCIP<' in r['solution']
@@ -364,8 +387,12 @@ def testOlderRequests(client, file):
     r = client.wait(r['id'])
     assert r['status'] == 'solution' and isinstance(r['message'], str) and r['runTime'] >= 0
     assert r['outputOffset'] == len(r['output']) > 0
-    assert '<CmplMessages' in r['messages'] and '<generalStatus>normal<' in r['messages']
-    assert '<CmplSolutions' in r['solution'] and 'value="77.5"' in r['solution']
+    if recorded['body'].get('resultFormat') == 'json':
+        assert r['messages']['format'] == 'CmplMessages' and r['messages']['status'] == 'ok'
+        assert r['solution']['format'] == 'CmplSolution' and r['solution']['solutions'][0]['objectiveValue'] == 77.5
+    else:
+        assert '<CmplMessages' in r['messages'] and '<generalStatus>normal<' in r['messages']
+        assert '<CmplSolutions' in r['solution'] and 'value="77.5"' in r['solution']
     assert sorted(r.get('files', {})) == recorded['files']
     info = client('info')[1]
     assert {'server', 'cmpl', 'solvers', 'key', 'limits'} <= set(info)
@@ -396,7 +423,8 @@ def cmpl(request, client, conf, tmp_path):
                               capture_output=True, timeout=60)
     run.otherVersion = request.param is not None
     with open(exe, 'rb') as f:
-        run.knowsVersions = b'X-CMPL-Client' in f.read()
+        binary = f.read()
+    run.knowsVersions, run.knowsJson = b'X-CMPL-Client' in binary, b'resultFormats' in binary
     return run
 
 
@@ -405,19 +433,38 @@ def testCmplUrl(cmpl, tmp_path):
     (tmp_path / 'sub/m.cmpl').write_text('%arg -solver scip\n%include con.cmpl\n' + MODEL)
     (tmp_path / 'sub/con.cmpl').write_text('parameters: third := 1/3;\n')
     (tmp_path / 'sub/d.cdat').write_text(DATA)
-    r = cmpl('sub/m.cmpl', '-solution', 's.xml', '-cmsg', 'c.xml', '-display', 'nonZeros', '-fm', 'out.mps')
+    r = cmpl('sub/m.cmpl', '-solution', 's', '-cmsg', 'c', '-display', 'nonZeros', '-fm', 'out.mps')
     assert not r.stderr and (tmp_path / 'out.mps').read_text().count('\nNAME m\n') == 1
-    r = cmpl('sub/m.cmpl', '-solution', 's.xml', '-cmsg', 'c.xml', '-display', 'nonZeros')
-    solution = (tmp_path / 's.xml').read_text()
-    assert 'value="20"' in solution and '<solverName>SCIP<' in solution and 'x[B]' in solution and 'x[A]' not in solution
-    assert '<generalStatus>normal<' in (tmp_path / 'c.xml').read_text()
+    r = cmpl('sub/m.cmpl', '-solution', 's', '-cmsg', 'c', '-display', 'nonZeros')
+    solution = (tmp_path / 's').read_text()
+    assert 'SCIP' in solution and 'x[B]' in solution and 'x[A]' not in solution
+    if cmpl.knowsJson:
+        assert json.loads(solution)['solutions'][0]['objectiveValue'] == 20
+        assert json.loads((tmp_path / 'c').read_text())['status'] == 'ok'
+        # the same documents as without server, apart from what the server uses itself
+        for n in 's', 'c':
+            (tmp_path / n).rename(tmp_path / (n + '1'))
+        cmpl('sub/m.cmpl', '-solution', 's', '-cmsg', 'c', '-display', 'nonZeros', server=())
+        for n in 's', 'c':
+            assert (tmp_path / n).read_text() == (tmp_path / (n + '1')).read_text()
+    else:
+        assert 'value="20"' in solution and '<generalStatus>normal<' in (tmp_path / 'c').read_text()
 
 
 def testCmplUrlErrors(cmpl, tmp_path):
     (tmp_path / 'm.cmpl').write_text('variables: x: real[0..5];\nobjectives: y->max;\n')
-    r = cmpl('m.cmpl', '-cmsg', 'c.xml')
+    r = cmpl('m.cmpl', '-cmsg', 'c')
     assert r.stdout.count("symbol 'y' is not defined; at m.cmpl:2.") == 1
-    assert "symbol &apos;y&apos; is not defined" in (tmp_path / 'c.xml').read_text()
+    messages = (tmp_path / 'c').read_text()
+    if cmpl.knowsJson:
+        m = json.loads(messages)['messages'][0]
+        assert m['text'] == "symbol 'y' is not defined" and m['location']['file'] == 'm.cmpl' and m['location']['line'] == 2
+        # also after a fatal error
+        (tmp_path / 'f.cmpl').write_text('%data missing.cdat\n' + INFEASIBLE)
+        assert cmpl('f.cmpl', '-cmsg', 'c').returncode == 100
+        assert json.loads((tmp_path / 'c').read_text())['messages'][0]['type'] == 'fatal'
+    else:
+        assert "symbol &apos;y&apos; is not defined" in messages
     assert 'API key is invalid' in cmpl('m.cmpl', key='wrong').stderr
     assert 'API key is missing' in cmpl('m.cmpl', key=None).stderr
 

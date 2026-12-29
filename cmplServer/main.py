@@ -86,6 +86,7 @@ class SolveItem(BaseModel):
     options: list[str] = []
     mode: Literal['solve', 'check'] = 'solve'
     maxRunTime: int | None = Field(default=None, ge=1)
+    resultFormat: Literal['xml', 'json'] = 'xml'
 
 
 class ResultItem(BaseModel):
@@ -166,7 +167,8 @@ def createApp(conf=None):
     @app.get(f'/{API_VERSION}/info')
     def info(apiKey: ApiKey = Depends(authenticate)):
         return {'server': __version__, 'cmpl': jobs.cmplVersion, 'cmplBuild': jobs.cmplBuild,
-                'minClientVersions': MIN_CLIENT_VERSIONS, 'solvers': conf['solvers'], 'key': apiKey.name,
+                'minClientVersions': MIN_CLIENT_VERSIONS, 'solvers': conf['solvers'],
+                'resultFormats': ['xml', 'json'], 'key': apiKey.name,
                 'limits': {'maxRunTime': apiKey.maxRunTime, 'maxOpenProblems': apiKey.maxOpenProblems,
                            'maxRequestSize': conf['maxRequestSize'], 'maxPollingPause': conf['maxPollingPause'],
                            'solverThreads': conf['solverThreads']}}
@@ -174,7 +176,8 @@ def createApp(conf=None):
     @app.post(f'/{API_VERSION}/solve')
     def solve(item: SolveItem, apiKey: ApiKey = Depends(authenticate),
               client: str | None = Depends(checkVersion)):
-        problem = Problem(item.model, item.files, item.options, item.mode == 'check', conf['solvers'])
+        problem = Problem(item.model, item.files, item.options, item.mode == 'check', conf['solvers'],
+                          item.resultFormat == 'json')
         counter.count(apiKey)
         job = jobs.submit(problem, apiKey, item.maxRunTime)
         logger.info('problem %s - key %s - received - %d files - client %.60r', job.id, apiKey.name, len(item.files), client)

@@ -13,11 +13,11 @@ All calls use JSON (UTF-8) and the header `X-API-Key`. The server knows CMPL and
 
 ```json
 {"server": "1.0.0", "cmpl": "3.0.0", "cmplBuild": "6ef5ea8",
- "minClientVersions": {"cmpl": "3.0.0", "cmplStudio": "1.0.0"}, "solvers": ["HIGHS", "SCIP"], "key": "mike",
+ "minClientVersions": {"cmpl": "3.0.0", "cmplStudio": "1.0.0"}, "solvers": ["HIGHS", "SCIP"], "resultFormats": ["xml", "json"], "key": "mike",
  "limits": {"maxRunTime": 600, "maxOpenProblems": 3, "maxRequestSize": 20, "maxPollingPause": 120, "solverThreads": 2}}
 ```
 
-Times are in seconds, `maxRequestSize` in MB. `cmplBuild` is the commit CMPL was built from, empty if it is unknown. Servers before 2026-12-29 send neither `cmplBuild` nor `minClientVersions`.
+Times are in seconds, `maxRequestSize` in MB. `cmplBuild` is the commit CMPL was built from, empty if it is unknown. Servers before 2026-12-29 send neither `cmplBuild` nor `minClientVersions`. `resultFormats` are the possible values of `resultFormat` in `/v1/solve`; a server without this field knows only `xml` and rejects `resultFormat`.
 
 ## Versions of clients and server
 
@@ -41,7 +41,8 @@ Within `/v1/` there are only additions: new calls, new optional fields of reques
  "files": {"production.cmpl": "%data production.cdat\n...", "production.cdat": "P set < A B >\n..."},
  "options": ["-solver", "scip"],
  "mode": "solve",
- "maxRunTime": 60}
+ "maxRunTime": 60,
+ "resultFormat": "json"}
 ```
 
 | Field | |
@@ -51,10 +52,11 @@ Within `/v1/` there are only additions: new calls, new optional fields of reques
 | `options` | optional, options of cmpl as on the command line, one word per element |
 | `mode` | optional, `solve` (default) or `check` for a syntax check without solving |
 | `maxRunTime` | optional, seconds; the limit of the key applies as well |
+| `resultFormat` | optional, format of `messages` and `solution` in the results: `json` or `xml` (default, for clients of the first version). Only if `resultFormats` of `/v1/info` contains it |
 
 - **Names of files:** exactly as written in the model, also `../data/a.cdat` or an absolute path. The messages use these names too. An included file that includes a file itself names it relative to its own folder: if `sub/a.cmpl` contains `%include b.cmpl`, the name is `sub/b.cmpl`.
 - **Without `%data` file name:** as in cmpl, `%data` means `<model>.cdat`.
-- **Options:** everything about solving, modelling, exports and reports is possible, in `options` and in the header of the model. Options that control cmpl itself or read files are rejected with 422, e.g. `-modules`, `-config`, `-filealias`, `-i`, `-p`. `-solution` and `-cmsg` in a model are ignored, the server returns both documents anyway. If an option is given in the model and in `options`, cmpl decides as on the command line.
+- **Options:** everything about solving, modelling, exports and reports is possible, in `options` and in the header of the model. Options that control cmpl itself or read files are rejected with 422, e.g. `-modules`, `-config`, `-filealias`, `-i`, `-p`. `-solution`, `-solution-xml`, `-cmsg` and `-cmsg-xml` in a model are ignored, the server returns both documents anyway. If an option is given in the model and in `options`, cmpl decides as on the command line.
 - **Files written by cmpl** (`-m`, `-fm`, `-nl`, `-matrix`, `-solutionCsv`, `-solutionAscii`) need a relative name without `..` and are part of the results.
 
 **Precompiled problems:** cmpl itself (`cmpl -url`) sends the text of its precompiler as model, which already contains all included files, and names two of the `files` in `options`: `-i-extern <file>` with the info about extern data and `-i-opt <file>` with its options. All other files are data files then. Other clients do not need this.
@@ -73,7 +75,8 @@ Answer: `{"id": "6f1c…", "status": "waiting", "message": "…"}`
 ```json
 {"id": "6f1c…", "status": "solution", "message": "a solution has been found", "runTime": 0.05,
  "output": "…", "outputOffset": 1450,
- "messages": "<?xml …><CmplMessages …>", "solution": "<?xml …><CmplSolutions …>", "files": {"production.csv": "…"}}
+ "messages": {"format": "CmplMessages", "status": "ok", …}, "solution": {"format": "CmplSolution", "status": "optimal", …},
+ "files": {"production.csv": "…"}}
 ```
 
 | `status` | |
@@ -87,11 +90,11 @@ Answer: `{"id": "6f1c…", "status": "waiting", "message": "…"}`
 
 | `reason` | |
 |---|---|
-| `cmpl` | errors of the model, details in `messages`. After a fatal error, e.g. a missing file, cmpl writes no `messages`; then `message` contains the error |
+| `cmpl` | errors of the model, details in `messages`. After a fatal error, e.g. a missing file, `message` contains the error; `messages` are then only present as JSON, not as XML |
 | `timeLimit`, `diskLimit`, `resultLimit` | a limit of the server has been exceeded |
 | `internal` | cmpl ended unexpectedly or an error of the server |
 
-`messages`, `solution` and `files` are only present if they are not empty. `messages` and `solution` are the documents that cmpl writes with `-cmsg` and `-solution`. The values in `solution` have 6 significant digits, with the option `-solution-digits 17` they are exact. All results stay available for `keepFetched` seconds after they have been fetched, so an answer that got lost can be requested again.
+`messages`, `solution` and `files` are only present if they are not empty. With `resultFormat` `json`, `messages` and `solution` are JSON objects, the documents that cmpl writes with `-cmsg` and `-solution`; their values are exact. Otherwise they are strings with the former XML documents (`-cmsg-xml`, `-solution-xml`); there the values in `solution` have 6 significant digits, with the option `-solution-digits 17` they are exact. New programs should use JSON. All results stay available for `keepFetched` seconds after they have been fetched, so an answer that got lost can be requested again.
 
 ## `POST /v1/cancel`
 

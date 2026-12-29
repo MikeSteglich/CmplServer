@@ -2,6 +2,7 @@
 
 import atexit
 import codecs
+import json
 import os
 import queue
 import re
@@ -18,7 +19,7 @@ import uuid
 from . import sandbox
 from .config import cores
 from .errors import RequestException
-from .problem import RESULT_DIR, Problem
+from .problem import MESSAGES, MESSAGES_XML, RESULT_DIR, SOLUTION, SOLUTION_XML, Problem
 from .versions import splitBuild
 
 OPEN = ('waiting', 'running')
@@ -172,35 +173,41 @@ class JobManager:
             return
         if os.path.islink(os.path.join(directory, RESULT_DIR)):
             raise RequestException('the folder of the results has been replaced')
-        messages = problem.names(readText(os.path.join(directory, RESULT_DIR, 'messages.xml')) or '')
-        solution = problem.names(readText(os.path.join(directory, RESULT_DIR, 'solution.xml')) or '')
+        def read(name):
+            return readText(os.path.join(directory, name)) or ''
+
+        messages, solution = document(read(MESSAGES)), document(read(SOLUTION))
+        if problem.json:
+            results = {'messages': problem.namesIn(messages), 'solution': solution}
+            size = sum(fileSize(directory, name) for name in (MESSAGES, SOLUTION))
+        else:
+            # cmpl writes no messages as XML after a fatal error
+            results = {'messages': problem.names(read(MESSAGES_XML)), 'solution': problem.names(read(SOLUTION_XML))}
+            size = sum(map(len, results.values()))
         files = createdFiles(directory, inputs)
-        limit = self.conf['maxResultSize'] * MB
-        if len(messages) + len(solution) + sum(map(len, files.values())) > limit:
+        if size + sum(map(len, files.values())) > self.conf['maxResultSize'] * MB:
             self.__finish(job, 'error', f"the results are larger than {self.conf['maxResultSize']} MB", 'resultLimit')
             return
 
-        results = {'messages': messages, 'solution': solution, 'files': files}
-        results = {k: v for k, v in results.items() if v}
-        general = re.search(r'<generalStatus>\s*(\w+)', messages)
-        if not general:
-            # after a fatal error, e.g. a missing file, cmpl does not write its messages
-            fatal = re.search(r'^(?:fatal error \([^)]*\)|internal cmpl error): (.*)$', job.output, re.M)
-            if fatal:
-                self.__finish(job, 'error', fatal[1], 'cmpl', results)
+        results = {k: v for k, v in {**results, 'files': files}.items() if v}
+        fatal = [m['text'] for m in (messages or {}).get('messages', []) if m['type'] == 'fatal']
+        if messages is None:
+            internal = re.search(r'^internal cmpl error: (.*)$', job.output, re.M)
+            if internal:
+                self.__finish(job, 'error', internal[1], 'cmpl', results)
             else:
                 self.__finish(job, 'error', f'cmpl ended unexpectedly (exit code {process.returncode}), see the output',
                               'internal', results)
-        elif general[1] == 'error':
+        elif fatal:
+            self.__finish(job, 'error', problem.names(fatal[0]), 'cmpl', results)
+        elif messages['status'] == 'error':
             self.__finish(job, 'error', 'cmpl finished with errors', 'cmpl', results)
-        elif not solution:
+        elif solution is None:
             self.__finish(job, 'finished', 'cmpl finished, there is no solution to be expected', None, results)
+        elif solution['solutions']:
+            self.__finish(job, 'solution', 'a solution has been found', None, results)
         else:
-            n = re.search(r'<nrOfSolutions>\s*(\d+)', solution)
-            if n and int(n[1]) > 0:
-                self.__finish(job, 'solution', 'a solution has been found', None, results)
-            else:
-                self.__finish(job, 'noSolution', 'no solution has been found', None, results)
+            self.__finish(job, 'noSolution', 'no solution has been found', None, results)
 
     def __watch(self, job, process, directory):
         """ reads the output until cmpl ends - otherwise the arguments of __finish for the reason to stop it """
@@ -281,6 +288,22 @@ def readText(path):
             return f.read() if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
     except OSError:
         return None
+
+
+def document(text):
+    """ content of a JSON document of cmpl, None if it is missing or incomplete """
+    try:
+        value = json.loads(text)
+        return value if isinstance(value, dict) else None
+    except ValueError:
+        return None
+
+
+def fileSize(directory, name):
+    try:
+        return os.lstat(os.path.join(directory, name)).st_size
+    except OSError:
+        return 0
 
 
 def createdFiles(directory, inputs):
