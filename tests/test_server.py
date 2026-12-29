@@ -1,7 +1,9 @@
 """ Tests of the server with a real cmpl: CMPLHOME=<CMPL with HiGHS and SCIP> python -m pytest tests
 
-    CMPLSERVER_TEST_SANDBOX=none tests without bubblewrap, e.g. on macOS """
+    CMPLSERVER_TEST_SANDBOX=none tests without bubblewrap, e.g. on macOS
+    CMPL_TEST_CLIENTS=<CMPL>:<other CMPL> tests also with cmpl of other versions as clients """
 
+import glob
 import json
 import os
 import socket
@@ -21,6 +23,7 @@ from cmplServer.errors import RequestException
 from cmplServer.jobs import createdFiles
 from cmplServer.main import createApp
 from cmplServer.problem import Problem, headerLines
+from cmplServer.versions import MIN_CLIENT_VERSIONS, checkClient, splitBuild
 
 SANDBOX = os.environ.get('CMPLSERVER_TEST_SANDBOX', 'bwrap')
 
@@ -43,10 +46,11 @@ class Client:
     def __init__(self, port):
         self.url = f'http://127.0.0.1:{port}/v1/'
 
-    def __call__(self, call, body=None, key='key-a', raw=None):
+    def __call__(self, call, body=None, key='key-a', raw=None, headers=None):
         data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(self.url + call, data, {'Content-Type': 'application/json',
-                                                                 **({'X-API-Key': key} if key else {})})
+                                                                 **({'X-API-Key': key} if key else {}),
+                                                                 **(headers or {})})
         try:
             with urllib.request.urlopen(request) as r:
                 return r.status, json.load(r)
@@ -318,12 +322,68 @@ def testOptFile():
             Problem('m.cmpl', files, options, False, ['HIGHS'])
 
 
-@pytest.fixture
-def cmpl(client, conf, tmp_path):
-    exe = os.path.join(conf['cmplHome'], 'bin', 'cmpl')
+# ------------------------------------------------------------------ versions of the clients
+
+def testVersionText():
+    assert splitBuild('3.0.0 (6ef5ea8+)') == ('3.0.0', '6ef5ea8+')
+    assert splitBuild('3.0.0') == ('3.0.0', '')
+
+
+def testMinClientVersions(client, monkeypatch):
+    info = client('info')[1]
+    assert info['minClientVersions'] == MIN_CLIENT_VERSIONS and 'cmplBuild' in info and ' ' not in info['cmpl']
+    monkeypatch.setitem(MIN_CLIENT_VERSIONS, 'cmpl', '3.1.0')
+    for ok in 'cmpl/3.1.0', 'cmpl/3.1', 'cmpl/3.10.0 (6ef5ea8)', 'cmpl/4.0.0', 'cmpl/x', 'cmpl', 'cmplStudio/1.0.0', 'other/0.1':
+        checkClient(ok)
+    # a client without the header is one of the first versions
+    for old in 'cmpl/3.0.9 (6ef5ea8)', 'cmpl/2.9', None:
+        with pytest.raises(RequestException):
+            checkClient(old)
+    body = {'model': 'm.cmpl', 'files': {'m.cmpl': INFEASIBLE}}
+    code, r = client('solve', body, headers={'X-CMPL-Client': 'cmpl/3.0.0 (6ef5ea8)'})
+    assert code == 426 and r['reason'] == 'clientVersion'
+    assert 'at least CMPL 3.1.0, but this is version 3.0.0' in r['message']
+    # the version counts also if the client sends something that is not possible any more, but the key comes first
+    assert client('solve', {'old': 1}, headers={'X-CMPL-Client': 'cmpl/3.0.0'})[0] == 426
+    assert client('solve', body, key='wrong', headers={'X-CMPL-Client': 'cmpl/3.0.0'})[0] == 401
+    code, r = client('solve', body)
+    assert code == 426 and 'CMPL 3.1.0 and Cmpl Studio 1.0.0' in r['message']
+    # the client can always ask what is needed
+    assert client('info')[1]['minClientVersions']['cmpl'] == '3.1.0'
+
+
+@pytest.mark.parametrize('file', sorted(glob.glob(os.path.join(os.path.dirname(__file__), 'v1', '*.json'))),
+                         ids=os.path.basename)
+def testOlderRequests(client, file):
+    """ Requests recorded from released clients. These files are never changed: within /v1/ the server has to accept
+        them and to answer with the same fields, unless MIN_CLIENT_VERSIONS excludes the version. """
+    with open(file, encoding='utf-8') as f:
+        recorded = json.load(f)
+    code, r = client('solve', recorded['body'], headers=recorded['headers'])
+    assert code == 200 and isinstance(r['id'], str)
+    r = client.wait(r['id'])
+    assert r['status'] == 'solution' and isinstance(r['message'], str) and r['runTime'] >= 0
+    assert r['outputOffset'] == len(r['output']) > 0
+    assert '<CmplMessages' in r['messages'] and '<generalStatus>normal<' in r['messages']
+    assert '<CmplSolutions' in r['solution'] and 'value="77.5"' in r['solution']
+    assert sorted(r.get('files', {})) == recorded['files']
+    info = client('info')[1]
+    assert {'server', 'cmpl', 'solvers', 'key', 'limits'} <= set(info)
+    code, r = client('cancel', {'id': client.solve(HARD)})
+    assert code == 200 and {'id', 'status', 'message'} <= set(r)
+
+
+# the cmpl of the server and those of CMPL_TEST_CLIENTS
+CLIENTS = [None, *filter(None, os.environ.get('CMPL_TEST_CLIENTS', '').split(os.pathsep))]
+
+
+@pytest.fixture(params=CLIENTS, ids=lambda c: c or 'same')
+def cmpl(request, client, conf, tmp_path):
+    home = request.param or conf['cmplHome']
+    exe = os.path.join(home, 'bin', 'cmpl')
     if '-onServer' not in subprocess.run([exe, '-h'], capture_output=True, text=True).stdout:
         pytest.skip('this cmpl does not know -onServer')
-    env = {**os.environ, 'CMPLHOME': os.path.join(conf['cmplHome'], ''), 'HOME': str(tmp_path / 'home')}
+    env = {**os.environ, 'CMPLHOME': os.path.join(home, ''), 'HOME': str(tmp_path / 'home')}
     env.pop('CMPL_API_KEY', None)
     (tmp_path / 'home').mkdir()
     url = client.url[:-len('/v1/')]
@@ -334,6 +394,9 @@ def cmpl(client, conf, tmp_path):
             return subprocess.Popen([exe, *args, *server], cwd=tmp_path, env=e, text=True, stdout=subprocess.PIPE)
         return subprocess.run([exe, *args, *server], cwd=tmp_path, env=e, input=input, text=True,
                               capture_output=True, timeout=60)
+    run.otherVersion = request.param is not None
+    with open(exe, 'rb') as f:
+        run.knowsVersions = b'X-CMPL-Client' in f.read()
     return run
 
 
@@ -360,6 +423,8 @@ def testCmplUrlErrors(cmpl, tmp_path):
 
 
 def testCmplSaveKey(cmpl, tmp_path):
+    if cmpl.otherVersion:
+        pytest.skip('files of the user, not the interface')
     (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
     assert cmpl('-save-key', key=None, input='wrong\n').returncode == 1
     assert cmpl('-save-key', key=None, input='key-a\n').returncode == 0
@@ -370,6 +435,8 @@ def testCmplSaveKey(cmpl, tmp_path):
 
 
 def testCmplOnServer(cmpl, client, tmp_path):
+    if cmpl.otherVersion:
+        pytest.skip('files of the user, not the interface')
     (tmp_path / 'm.cmpl').write_text(INFEASIBLE)
     servers = tmp_path / 'home/.cmpl3/servers'
     other = 'http://127.0.0.1:1'                # nobody answers there
@@ -412,6 +479,34 @@ def testCmplOnServer(cmpl, client, tmp_path):
     assert cmpl('-save-key', server=(), input='\n').returncode == 0
     assert servers.read_text() == other + ' x\n'
     assert cmpl('-default-server', server=()).returncode == 1
+
+
+def testCmplVersions(cmpl, app, tmp_path, monkeypatch):
+    if not cmpl.knowsVersions:
+        pytest.skip('this cmpl does not know the versions')
+    (tmp_path / 'm.cmpl').write_text('variables: x: real[0..5];\nobjectives: y->max;\n')
+    (tmp_path / 'ok.cmpl').write_text(INFEASIBLE)
+    jobs = app.state.jobs
+    note = 'This can be the cause of the error'
+
+    # another commit or an older version: only an error tells it
+    monkeypatch.setattr(jobs, 'cmplBuild', 'other')
+    r = cmpl('m.cmpl', '-cmsg', 'c.xml')
+    assert r.stderr.count(note) == 1 and 'the server has CMPL 3.0.0 (other), but this is CMPL 3.0.0' in r.stderr
+    assert note in (tmp_path / 'c.xml').read_text() and "symbol 'y' is not defined" in r.stdout
+    assert note not in cmpl('ok.cmpl').stderr
+    monkeypatch.setattr(jobs, 'cmplVersion', '3.5.0')
+    assert note not in cmpl('m.cmpl').stderr
+
+    # not allowed
+    monkeypatch.setattr(jobs, 'cmplVersion', '2.9.0')
+    r = cmpl('ok.cmpl')
+    assert 'this server has CMPL 2.9.0 (other), but at least CMPL 3.0.0 is needed' in r.stderr
+    assert 'No solution' not in r.stdout
+    monkeypatch.setattr(jobs, 'cmplVersion', '3.5.0')
+    monkeypatch.setitem(MIN_CLIENT_VERSIONS, 'cmpl', '3.5.0')
+    r = cmpl('ok.cmpl')
+    assert 'this server needs at least CMPL 3.5.0, but this is CMPL 3.0.0' in r.stderr and 'No solution' not in r.stdout
 
 
 def testCmplUrlCancel(cmpl, tmp_path):

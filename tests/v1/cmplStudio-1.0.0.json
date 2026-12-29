@@ -1,0 +1,22 @@
+{
+ "comment": "POST /v1/solve as sent by Cmpl Studio 1.0.0 of 2026-12-29 (CmplIde 926939d)",
+ "headers": {
+  "Content-Type": "application/json"
+ },
+ "body": {
+  "model": "transport.cmpl",
+  "files": {
+   "transport.cmpl": "%arg -solutionCsv transport.csv\n%data transport.cdat : plants set, centres set, c[plants, centres], s[plants], d[centres]\n%include base.cmpl\nvariables:\n\tx[plants, centres]: real[0..];\nobjectives:\n\tcosts: sum{ i in plants, j in centres: c[i,j] * x[i,j] } * factor -> min;\nconstraints:\n\tsupplies { i in plants: sum{ j in centres: x[i,j] } <= s[i]; }\n\tdemands { j in centres: sum{ i in plants: x[i,j] } = d[j]; }\n",
+   "transport.cdat": "%plants set < P1 P2 >\n%centres set < D1 D2 D3 >\n%c[plants, centres] < 3 2 7\n                      7 5 2 >\n%s[plants] < 50 60 >\n%d[centres] < 30 40 40 >\n",
+   "base.cmpl": "parameters:\n\tfactor := 1/4;\n"
+  },
+  "options": [
+   "-solver",
+   "HIGHS"
+  ],
+  "mode": "solve"
+ },
+ "files": [
+  "transport.csv"
+ ]
+}

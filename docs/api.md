@@ -12,11 +12,27 @@ All calls use JSON (UTF-8) and the header `X-API-Key`. The server knows CMPL and
 ## `GET /v1/info`
 
 ```json
-{"server": "1.0.0", "cmpl": "3.0.0", "solvers": ["HIGHS", "SCIP"], "key": "mike",
+{"server": "1.0.0", "cmpl": "3.0.0", "cmplBuild": "6ef5ea8",
+ "minClientVersions": {"cmpl": "3.0.0", "cmplStudio": "1.0.0"}, "solvers": ["HIGHS", "SCIP"], "key": "mike",
  "limits": {"maxRunTime": 600, "maxOpenProblems": 3, "maxRequestSize": 20, "maxPollingPause": 120, "solverThreads": 2}}
 ```
 
-Times are in seconds, `maxRequestSize` in MB.
+Times are in seconds, `maxRequestSize` in MB. `cmplBuild` is the commit CMPL was built from, empty if it is unknown. Servers before 2026-12-29 send neither `cmplBuild` nor `minClientVersions`.
+
+## Versions of clients and server
+
+Client and server each know the oldest version of the other side they work with. These values are part of the programs, not of the settings, and are raised only when something becomes incompatible.
+
+- **The client sends its version** with every request in the header `X-CMPL-Client`, `<name>/<version>`, optionally with the commit: `cmpl/3.0.0 (6ef5ea8)` or `cmplStudio/1.0.0`. It is a header because servers reject unknown fields. Other programs may use a name of their own or leave the header out.
+- **The server rejects clients that are too old** (`minClientVersions`, in `cmplServer/versions.py`): `/v1/solve` answers with 426 and `"reason": "clientVersion"`. `/v1/info` always answers. The first versions of cmpl (3.0.0) and Cmpl Studio (1.0.0) did not send the header, therefore a request without it counts as one of them: it is accepted until one of the values is raised.
+- **The client rejects servers that are too old:** it compares `cmpl` of `/v1/info` with its own minimum before it sends a model (`CMPL_MIN_SERVER_VERSION` in cmpl, `minServerCmpl` in Cmpl Studio).
+- **An older version that is still allowed** computes. If the model fails there, cmpl and Cmpl Studio add both versions to the error, because an element of the language that the server does not know yet can be the cause.
+
+## Rules for changes
+
+Within `/v1/` there are only additions: new calls, new optional fields of requests, new fields of answers. Existing fields, values and status codes keep their meaning, and clients ignore fields they do not know. A new field of a request is rejected by older servers, so a client may only send it if `cmpl` of `/v1/info` is new enough. Everything else needs `/v2/` beside `/v1/`.
+
+`tests/v1/` contains requests recorded from released clients, and the tests send them to the server. These files are never changed; each release that sends something new adds one. `CMPL_TEST_CLIENTS` also tests complete older versions of cmpl.
 
 ## `POST /v1/solve`
 
@@ -91,6 +107,7 @@ Every problem that has been accepted is answered with HTTP 200, also `noSolution
 | 404 | the problem does not exist (any more) or belongs to another key |
 | 413 | request too large |
 | 422 | wrong fields, file names or options |
+| 426 | the client is too old, with `"reason": "clientVersion"` |
 | 429 | too many open problems or requests per day for this key; also from nginx |
 | 503 | queue full, try again later |
 

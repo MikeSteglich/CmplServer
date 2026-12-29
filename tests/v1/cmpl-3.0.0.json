@@ -1,0 +1,27 @@
+{
+ "comment": "POST /v1/solve as sent by cmpl 3.0.0 of 2026-12-27 (Cmpl2 92d6ac0): cmpl transport.cmpl -url ... -display nonZeros",
+ "headers": {
+  "Content-Type": "application/json"
+ },
+ "body": {
+  "model": "transport.cmpl",
+  "files": {
+   "transport.cmpl": "\n##DefLoc:1000:0,1,0,2,,3,command line\n##StartPos:1000,0,transport.cmpl\n\n\n##DefLoc:1001:3,2,3,90,1000,0,transport.cmpl\n##StartPos:1001,5,\n{:\n##DefLoc:1002:3,24,3,30,1000,0,transport.cmpl\n##StartPos:1002,5,\n\tpublic const extern plants;\n##DefLoc:1003:3,31,3,34,1000,0,transport.cmpl\n##StartPos:1003,5,\n\t{: new local const type _t := \n##StartPos:1003,5,\nset;\n\tassert _t \n##StartPos:1003,5,\nplants;\n##StartPos:1003,5,\n };\n##DefLoc:1004:3,36,3,43,1000,0,transport.cmpl\n##StartPos:1004,5,\n\tpublic const extern centres;\n##DefLoc:1005:3,44,3,47,1000,0,transport.cmpl\n##StartPos:1005,5,\n\t{: new local const type _t := \n##StartPos:1005,5,\nset;\n\tassert _t \n##StartPos:1005,5,\ncentres;\n##StartPos:1005,5,\n };\n##DefLoc:1006:3,49,3,50,1000,0,transport.cmpl\n##StartPos:1006,5,\n\tpublic const extern c;\n##DefLoc:1007:3,50,3,67,1000,0,transport.cmpl\n##StartPos:1007,5,\n\t{: new local const type _t := numeric || string || null;\n\tassert _t \n##StartPos:1007,5,\nc\n##DefLoc:1008:3,50,3,58,1000,0,transport.cmpl\n##StartPos:1008,5,\n[plants,\n##DefLoc:1009:3,59,3,67,1000,0,transport.cmpl\n##StartPos:1009,5,\ncentres];\n##StartPos:1007,5,\n };\n##DefLoc:1010:3,69,3,70,1000,0,transport.cmpl\n##StartPos:1010,5,\n\tpublic const extern s;\n##DefLoc:1011:3,70,3,78,1000,0,transport.cmpl\n##StartPos:1011,5,\n\t{: new local const type _t := numeric || string || null;\n\tassert _t \n##StartPos:1011,5,\ns\n##StartPos:1011,5,\n[plants];\n##StartPos:1011,5,\n };\n##DefLoc:1012:3,80,3,81,1000,0,transport.cmpl\n##StartPos:1012,5,\n\tpublic const extern d;\n##DefLoc:1013:3,81,3,90,1000,0,transport.cmpl\n##StartPos:1013,5,\n\t{: new local const type _t := numeric || string || null;\n\tassert _t \n##StartPos:1013,5,\nd\n##StartPos:1013,5,\n[centres];\n##StartPos:1013,5,\n };\n};\n##StartPos:1000,0,transport.cmpl\n##Line:3\n\n\n##DefLoc:1014:4,10,4,19,1000,,\n##StartPos:1014,0,base.cmpl\nparameters:\n\tfactor := 1/4;\n\n##StartPos:1000,0,transport.cmpl\n##Line:5\nvariables:\n\tx[plants, centres]: real[0..];\nobjectives:\n\tcosts: sum{ i in plants, j in centres: c[i,j] * x[i,j] } * factor -> min;\nconstraints:\n\tsupplies { i in plants: sum{ j in centres: x[i,j] } <= s[i]; }\n\tdemands { j in centres: sum{ i in plants: x[i,j] } = d[j]; }\n\n",
+   "transport.cdat": "%plants set < P1 P2 >\n%centres set < D1 D2 D3 >\n%c[plants, centres] < 3 2 7\n                      7 5 2 >\n%s[plants] < 50 60 >\n%d[centres] < 30 40 40 >\n",
+   "transport.extdata": "d;d;1;\"transport.cdat\";1;0;;;-1\nc;c;1;\"transport.cdat\";1;0;;;-1\nplants;plants;1;\"transport.cdat\";1;0;;;-1\ncentres;centres;1;\"transport.cdat\";1;0;;;-1\ns;s;1;\"transport.cdat\";1;0;;;-1\n",
+   "transport.optcmpl": "solver;;2;\"transport.cmpl\",1,6;19;0;0;0;0;1;\"highs\";14\n"
+  },
+  "options": [
+   "-i-extern",
+   "transport.extdata",
+   "-i-opt",
+   "transport.optcmpl",
+   "-silent-start",
+   "-solution-digits",
+   "17",
+   "-display",
+   "generatedElements"
+  ]
+ },
+ "files": []
+}

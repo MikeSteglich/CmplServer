@@ -19,6 +19,7 @@ from . import sandbox
 from .config import cores
 from .errors import RequestException
 from .problem import RESULT_DIR, Problem
+from .versions import splitBuild
 
 OPEN = ('waiting', 'running')
 MB = 1024 * 1024
@@ -74,7 +75,7 @@ class JobManager:
         removeOrphanedDirectories()
         self.__tmp = tempfile.mkdtemp(prefix=f'{TMP_PREFIX}{os.getpid()}_')
         atexit.register(self.shutdown)
-        self.cmplVersion = sandbox.check(conf, self.__tmp)
+        self.cmplVersion, self.cmplBuild = splitBuild(sandbox.check(conf, self.__tmp))
 
         available, n = cores(), conf['solverThreads']
         for i in range(conf['maxProblems']):

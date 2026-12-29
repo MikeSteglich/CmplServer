@@ -10,7 +10,7 @@ import os
 import time
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Request, Security
+from fastapi import Depends, FastAPI, Header, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -25,6 +25,7 @@ from .config import loadConfig
 from .errors import RequestException
 from .jobs import MB, JobManager
 from .problem import Problem
+from .versions import MIN_CLIENT_VERSIONS, checkClient
 
 
 def createLogger(conf):
@@ -73,8 +74,9 @@ class RequestSizeLimit:
         await self.app(scope, replay, send)
 
 
-def failure(message, httpStatus):
-    return JSONResponse({'status': 'error', 'message': message}, status_code=httpStatus)
+def failure(message, httpStatus, reason=None):
+    return JSONResponse({'status': 'error', 'message': message, **({'reason': reason} if reason else {})},
+                        status_code=httpStatus)
 
 
 class SolveItem(BaseModel):
@@ -109,7 +111,8 @@ def createApp(conf=None):
         logger.warning('authentication is disabled - the server is open for everyone')
     if conf['sandbox'] == 'none':
         logger.warning('sandbox is disabled - models can read and write files of the server')
-    logger.info('server %s with CMPL %s started - solvers %s - %d x %d cores', __version__, jobs.cmplVersion,
+    logger.info('server %s with CMPL %s started - solvers %s - %d x %d cores', __version__,
+                f'{jobs.cmplVersion} ({jobs.cmplBuild})' if jobs.cmplBuild else jobs.cmplVersion,
                 ', '.join(conf['solvers']), conf['maxProblems'], conf['solverThreads'])
 
     docs = {} if conf['docs'] else {'docs_url': None, 'redoc_url': None, 'openapi_url': None}
@@ -125,13 +128,13 @@ def createApp(conf=None):
     app.add_middleware(RequestSizeLimit, limit=int(conf['maxRequestSize'] * MB))
     if conf['corsOrigins']:
         app.add_middleware(CORSMiddleware, allow_origins=conf['corsOrigins'], allow_methods=['GET', 'POST'],
-                           allow_headers=['Content-Type', 'X-API-Key'])
+                           allow_headers=['Content-Type', 'X-API-Key', 'X-CMPL-Client'])
 
     # errors of a request always have the form {status, message}
     @app.exception_handler(RequestException)
     async def rejected(request: Request, e: RequestException):
         logger.warning('%s rejected - %d - %s', request.url.path, e.httpStatus, e)
-        return failure(str(e), e.httpStatus)
+        return failure(str(e), e.httpStatus, e.reason)
 
     @app.exception_handler(HTTPException)
     async def httpError(request: Request, e: HTTPException):
@@ -155,19 +158,26 @@ def createApp(conf=None):
             raise RequestException(f'the API key {apiKey.name} is expired or disabled', 401)
         return apiKey
 
+    # a dependency, so that it comes before the checks of the body: an old client may send other fields
+    def checkVersion(client: str | None = Header(default=None, alias='X-CMPL-Client')):
+        checkClient(client)
+        return client
+
     @app.get(f'/{API_VERSION}/info')
     def info(apiKey: ApiKey = Depends(authenticate)):
-        return {'server': __version__, 'cmpl': jobs.cmplVersion, 'solvers': conf['solvers'], 'key': apiKey.name,
+        return {'server': __version__, 'cmpl': jobs.cmplVersion, 'cmplBuild': jobs.cmplBuild,
+                'minClientVersions': MIN_CLIENT_VERSIONS, 'solvers': conf['solvers'], 'key': apiKey.name,
                 'limits': {'maxRunTime': apiKey.maxRunTime, 'maxOpenProblems': apiKey.maxOpenProblems,
                            'maxRequestSize': conf['maxRequestSize'], 'maxPollingPause': conf['maxPollingPause'],
                            'solverThreads': conf['solverThreads']}}
 
     @app.post(f'/{API_VERSION}/solve')
-    def solve(item: SolveItem, apiKey: ApiKey = Depends(authenticate)):
+    def solve(item: SolveItem, apiKey: ApiKey = Depends(authenticate),
+              client: str | None = Depends(checkVersion)):
         problem = Problem(item.model, item.files, item.options, item.mode == 'check', conf['solvers'])
         counter.count(apiKey)
         job = jobs.submit(problem, apiKey, item.maxRunTime)
-        logger.info('problem %s - key %s - received - %d files', job.id, apiKey.name, len(item.files))
+        logger.info('problem %s - key %s - received - %d files - client %.60r', job.id, apiKey.name, len(item.files), client)
         return job.toDict()
 
     @app.post(f'/{API_VERSION}/results')

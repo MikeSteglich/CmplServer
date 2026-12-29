@@ -45,6 +45,7 @@ The server does not start if the sandbox does not work. macOS has no bubblewrap:
 ```bash
 CMPLHOME=/path/to/cmpl python -m pytest tests                              # CMPL with HiGHS and SCIP
 CMPLSERVER_TEST_SANDBOX=none CMPLHOME=… python -m pytest tests             # without bubblewrap
+CMPL_TEST_CLIENTS=/path/to/older/cmpl CMPLHOME=… python -m pytest tests    # also with other versions of cmpl as clients
 ```
 
 ## License

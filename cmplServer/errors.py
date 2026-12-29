@@ -3,8 +3,11 @@ class ServerException(Exception):
 
 
 class RequestException(Exception):
-    """ a request is rejected - the message is sent to the client together with the HTTP status """
+    """ a request is rejected - the message is sent to the client together with the HTTP status
 
-    def __init__(self, message, httpStatus=422):
+        reason   optional, for clients that show a message of their own """
+
+    def __init__(self, message, httpStatus=422, reason=None):
         super().__init__(message)
         self.httpStatus = httpStatus
+        self.reason = reason
