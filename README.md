@@ -32,7 +32,7 @@ The first stored server becomes the default server, `cmpl -url <server-url> -def
 
 ## Linux server
 
-`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd, the web version of Cmpl Studio and a first API key, see [deploy/README.md](deploy/README.md).
+`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd, the web version of Cmpl Studio and a first API key, and optionally a website with its own name, see [deploy/README.md](deploy/README.md).
 
 ## Protection of the server
 

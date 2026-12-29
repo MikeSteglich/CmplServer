@@ -36,6 +36,8 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
 | `--max-memory M` | memory of the server with all solvers, e.g. `12G` or `60%` (default `75%` of the memory). If it is used up, the system ends a solver, not the server |
 | `--max-tasks N` | processes and threads of the server with all solvers (default: 200 + 100 for each problem that can be solved at the same time) |
 | `--port N` | local port of the REST server behind nginx (default 8008) |
+| `--site-domain NAME` | also host a website with a name of its own, see [Website](#website-with-its-own-name). Can be given several times, the other names redirect to the first |
+| `--site DIR` | the files of the website; without it `website/` of CmplIde |
 | `--take-name` | use the name although another site of nginx answers for all names, see below |
 | `--check` | only check whether the setup is possible, without changing anything |
 
@@ -62,6 +64,28 @@ Before the first change the script stops if
 - the present configuration of nginx has errors, a name is not known in the DNS, or less than 6 GB are free.
 
 Other sites, their certificates and the global settings of nginx stay unchanged, installed packages are not updated. The certificate has a name of its own (`cmplserver`). If nginx does not accept the new site or there is no certificate, the previous state of nginx is restored. All programs share processors and memory, limit the CMPL server with `--max-problems`, `--max-memory` and `--max-tasks` if necessary.
+
+## Website with its own name
+
+Next to the CMPL server and the web app, the same machine can host a static website, with its own name, its own nginx site and its own certificate. This is optional; without `--site-domain` nothing is set up.
+
+```
+cmpl.example.org                            web app and /v1/, as before
+example.org (www.example.org leads there)   website, files in /var/www/cmplserver_site
+```
+
+```bash
+sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org \
+     --site-domain example.org --site-domain www.example.org
+```
+
+- **DNS:** All names must point to this server before the script runs, otherwise there is no certificate. In that case the script restores the previous nginx configuration of the website; the CMPL server is already set up then.
+- **Files:** They come from the directory `website/` of CmplIde (branch as for the web app, `--web-branch`), or from `--site DIR`. The script copies them as they are (without `README.md`) and builds nothing. In `.html`, `.xml` and `.txt` files it replaces `@SITE_URL@` by the address of the website and `@APP_URL@` by the address of the web app, e.g. `https://example.org`. An existing `404.html` is shown for unknown addresses.
+- **Manuals:** `cmpl-manual.html` and `pycmpl-manual.html` are added.
+- **Legal pages:** `impressum.html`, `datenschutz.html` (optional `impressum_en.html`, `datenschutz_en.html`) belong into `/etc/cmplServer/legal/site/`. Without a legal notice there, the one of the web app is used. The privacy policy of the web app is not used, because it describes another service.
+- **Own files:** `/var/www/cmplserver_site/download/` can be filled on the server directly. An update keeps it, as long as the website has no such directory itself. Everything else in `/var/www/cmplserver_site` is replaced.
+- **Update:** Give all `--site-domain` names (and `--site`) again. Without `--site-domain` the website stays as it is.
+- **Remove:** `sudo rm /etc/nginx/sites-enabled/cmplserver_site && sudo systemctl reload nginx`
 
 ## API keys
 
@@ -93,6 +117,7 @@ cmpl model.cmpl -onServer                             # the first stored server 
 | Web app | `/var/www/cmplserver`, with the manuals `cmpl-manual.html` and `pycmpl-manual.html` |
 | Legal pages | `/etc/cmplServer/legal/`, see below |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
+| Website (optional) | `/var/www/cmplserver_site`, nginx `/etc/nginx/sites-available/cmplserver_site` |
 
 `maxMemory` is a limit per process, `maxProcesses` per problem. `totalMemory` and `totalProcesses` apply to the server with all problems (`MemoryMax` and `TasksMax` of the service). `--max-memory` and `--max-tasks` write them to the settings, where an update keeps them; after a change by hand run the script again. With little memory, reduce `maxMemory` or `maxProblems`.
 
