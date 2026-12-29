@@ -373,14 +373,12 @@ if [ -n "$WEB" ]; then
   for f in impressum impressum_en datenschutz datenschutz_en; do
     [ ! -f "$LEGAL/$f.html" ] || cp "$LEGAL/$f.html" "$WWW/"
   done
-  # manuals of CMPL and pyCMPL (HTML), the app shows a menu item if they are there
-  for f in cmpl-manual pycmpl-manual; do
-    if [ -f "$BASE/cmpl/doc/$f.html" ]; then
-      cp "$BASE/cmpl/doc/$f.html" "$WWW/"
-    else
-      echo "    no $f.html in the CMPL distribution - the web app shows no link to it"
-    fi
-  done
+  # manual of CMPL (HTML), the app shows a menu item if it is there
+  if [ -f "$BASE/cmpl/doc/cmpl-manual.html" ]; then
+    cp "$BASE/cmpl/doc/cmpl-manual.html" "$WWW/"
+  else
+    echo "    no cmpl-manual.html in the CMPL package - the web app shows no link to it"
+  fi
   for f in impressum datenschutz; do
     [ -f "$WWW/$f.html" ] || echo "    no $f.html in $LEGAL - the web app shows no link to it (see deploy/README.md)"
   done
