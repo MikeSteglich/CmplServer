@@ -90,7 +90,7 @@ cmpl model.cmpl -onServer                             # the first stored server 
 | Settings | `/etc/cmplServer/cmplServer.yml`, then `sudo systemctl restart cmplserver`. After a change of `maxRequestSize` run the script again, because nginx has this limit too |
 | Logs | `/var/log/cmplServer/` |
 | Programs | `/opt/cmplServer` (`cmpl/`, `venv/`) |
-| Web app | `/var/www/cmplserver` |
+| Web app | `/var/www/cmplserver`, with the manuals `cmpl-manual.html` and `pycmpl-manual.html` |
 | Legal pages | `/etc/cmplServer/legal/`, see below |
 | nginx | `/etc/nginx/sites-available/cmplserver` |
 

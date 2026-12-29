@@ -268,7 +268,10 @@ if [ -n "$CMPL" ]; then
 else
   log "Building CMPL ($CMPL_BRANCH) with HiGHS and SCIP"
   updateSource Cmpl2 "$CMPL_BRANCH"
-  python3 "$BASE/src/Cmpl2/dist/buildDist.py" --no-ide --no-archive --stage "$BASE/cmpl.new"
+  # pandoc for the manual, which the web app shows - from PyPI, because the one of the system is too old
+  [ -x "$BASE/tools/bin/python" ] || python3 -m venv "$BASE/tools"
+  "$BASE/tools/bin/pip" install -q --upgrade pypandoc_binary || echo "    no pandoc - the web app gets no manual"
+  "$BASE/tools/bin/python" "$BASE/src/Cmpl2/dist/buildDist.py" --no-ide --no-archive --stage "$BASE/cmpl.new"
 fi
 rm -rf "$BASE/cmpl.old"
 [ ! -d "$BASE/cmpl" ] || mv "$BASE/cmpl" "$BASE/cmpl.old"
@@ -369,6 +372,14 @@ if [ -n "$WEB" ]; then
   rsync -a --delete "$WEB/" "$WWW/"
   for f in impressum impressum_en datenschutz datenschutz_en; do
     [ ! -f "$LEGAL/$f.html" ] || cp "$LEGAL/$f.html" "$WWW/"
+  done
+  # manuals of CMPL and pyCMPL (HTML), the app shows a menu item if they are there
+  for f in cmpl-manual pycmpl-manual; do
+    if [ -f "$BASE/cmpl/doc/$f.html" ]; then
+      cp "$BASE/cmpl/doc/$f.html" "$WWW/"
+    else
+      echo "    no $f.html in the CMPL distribution - the web app shows no link to it"
+    fi
   done
   for f in impressum datenschutz; do
     [ -f "$WWW/$f.html" ] || echo "    no $f.html in $LEGAL - the web app shows no link to it (see deploy/README.md)"
