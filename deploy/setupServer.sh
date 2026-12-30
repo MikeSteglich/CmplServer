@@ -145,13 +145,17 @@ log "Checks"
 [ -n "$PORT" ] || PORT=$(sed -nE 's/^ExecStart=.* --port ([0-9]+) .*/\1/p' "$SERVICE" 2>/dev/null || true)
 PORT=${PORT:-8008}
 
+# Requests whose name no site has go to the first site that nginx reads, in the order of the file names, unless a site
+# has default_server. The sites of other programs keep them, therefore zz-. A site of an earlier version of this script
+# keeps its file name, so that an update changes nothing for the others: siteFile directory name
+siteFile() { if [ -e "$1/$2" ]; then echo "$1/$2"; else echo "$1/zz-$2"; fi; }
 # the site in sites-available as in Debian and Ubuntu, else (nginx of nginx.org) in conf.d
 if [ ! -d /etc/nginx ] || grep -qs 'sites-enabled' /etc/nginx/nginx.conf; then
-  SITE=/etc/nginx/sites-available/cmplserver; SITE_LINK=/etc/nginx/sites-enabled/cmplserver
-  WEBSITE=/etc/nginx/sites-available/cmplserver_site; WEBSITE_LINK=/etc/nginx/sites-enabled/cmplserver_site
+  SITE=/etc/nginx/sites-available/cmplserver; SITE_LINK=$(siteFile /etc/nginx/sites-enabled cmplserver)
+  WEBSITE=/etc/nginx/sites-available/cmplserver_site; WEBSITE_LINK=$(siteFile /etc/nginx/sites-enabled cmplserver_site)
 else
-  SITE=/etc/nginx/conf.d/cmplserver.conf; SITE_LINK=""
-  WEBSITE=/etc/nginx/conf.d/cmplserver_site.conf; WEBSITE_LINK=""
+  SITE=$(siteFile /etc/nginx/conf.d cmplserver.conf); SITE_LINK=""
+  WEBSITE=$(siteFile /etc/nginx/conf.d cmplserver_site.conf); WEBSITE_LINK=""
 fi
 
 # directories and files of the same name that this script has not created

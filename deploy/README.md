@@ -58,7 +58,7 @@ sudo deploy/setupServer.sh --check --domain cmpl.example.org --email admin@examp
 Before the first change the script stops if
 
 - another site of nginx has the name. Remove the name there first, or choose another one.
-- another site answers for all names (`default_server`, `_`, wildcards). With `--take-name` the CMPL server gets the name, the other site keeps all the others.
+- another site answers for all names (`default_server`, `_`, wildcards). With `--take-name` the CMPL server gets the name, the other site keeps all the others. For this its nginx site is read last (`sites-enabled/zz-cmplserver`), because without `default_server` nginx gives requests for unknown names to the first site. An installation from an earlier version keeps its file name `cmplserver` and with it the order.
 - another web server uses port 80 or 443, or another program uses port 8008 (then `--port`),
 - directories or files of the same name exist that are not from this script,
 - the present configuration of nginx has errors, a name is not known in the DNS, or less than 6 GB are free.
@@ -85,7 +85,7 @@ sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org \
 - **Legal pages:** `impressum.html`, `datenschutz.html` (optional `impressum_en.html`, `datenschutz_en.html`) belong into `/etc/cmplServer/legal/site/`. Without a legal notice there, the one of the web app is used. The privacy policy of the web app is not used, because it describes another service.
 - **Own files:** `/var/www/cmplserver_site/download/` can be filled on the server directly. An update keeps it, as long as the website has no such directory itself. Everything else in `/var/www/cmplserver_site` is replaced.
 - **Update:** Give all `--site-domain` names (and `--site`) again. Without `--site-domain` the website stays as it is.
-- **Remove:** `sudo rm /etc/nginx/sites-enabled/cmplserver_site && sudo systemctl reload nginx`
+- **Remove:** `sudo rm /etc/nginx/sites-enabled/*cmplserver_site && sudo systemctl reload nginx`
 
 ## API keys
 
