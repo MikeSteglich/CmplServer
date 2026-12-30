@@ -4,7 +4,49 @@ REST server that solves [CMPL](https://github.com/MikeSteglich/Cmpl2) models for
 
 The interface is described in [docs/api.md](docs/api.md).
 
-## Start
+## Installation and start
+
+On a Linux server (Ubuntu 22.04/24.04, Debian 12) `deploy/setupServer.sh` sets up everything: CMPL with HiGHS and SCIP, this REST server as a systemd service, the web version of Cmpl Studio, nginx with a certificate and a first API key. The DNS name must already point to the server, and the ports 80 and 443 must be open.
+
+```bash
+git clone https://github.com/MikeSteglich/CmplServer.git
+cd CmplServer
+sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
+```
+
+The script starts the server, which from then on also starts with the machine. At the end it shows the address and the API key `admin`.
+
+**Update:** in the same directory, with the same options as in the installation. The configuration and the API keys are kept, problems that are being solved are lost.
+
+```bash
+git pull
+sudo deploy/setupServer.sh --domain cmpl.example.org --email admin@example.org
+```
+
+**Operation:**
+
+```bash
+systemctl status cmplserver                         # is the server running?
+sudo systemctl restart cmplserver                   # e.g. after a change in /etc/cmplServer/cmplServer.yml
+sudo journalctl -u cmplserver -f                    # messages of the server
+sudo cmplserver-keys add NAME                       # a further API key
+```
+
+With `--check` the script only checks whether the setup is possible, e.g. next to other sites on the same server, and changes nothing. All options, the website with its own name and the legal pages are described in [deploy/README.md](deploy/README.md).
+
+## Use with cmpl
+
+```bash
+cmpl -url https://cmpl.example.org -save-key        # once: asks for the API key and stores it in ~/.cmpl3/servers
+cmpl model.cmpl -onServer                           # solves the model on the default server
+cmpl model.cmpl -url https://other.example.org      # another server for this run, with the key stored for it
+```
+
+The first stored server becomes the default server, `cmpl -url <server-url> -default-server` changes it. The environment variable `CMPL_API_KEY` goes before the stored key.
+
+## Start for development
+
+Without nginx, certificate and systemd, in a checkout of this repository:
 
 ```bash
 pip install -e .
@@ -19,20 +61,6 @@ curl -H "X-API-Key: $KEY" http://127.0.0.1:8008/v1/info
 ```
 
 Always one worker (`--workers 1`, the default): queue and results are in the memory of the process. The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
-
-## Use with cmpl
-
-```bash
-cmpl -url https://cmpl.example.org -save-key        # once: asks for the API key and stores it in ~/.cmpl3/servers
-cmpl model.cmpl -onServer                           # solves the model on the default server
-cmpl model.cmpl -url https://other.example.org      # another server for this run, with the key stored for it
-```
-
-The first stored server becomes the default server, `cmpl -url <server-url> -default-server` changes it. The environment variable `CMPL_API_KEY` goes before the stored key.
-
-## Linux server
-
-`deploy/setupServer.sh` sets up Ubuntu or Debian as CMPL server with nginx, a certificate, systemd, the web version of Cmpl Studio and a first API key, and optionally a website with its own name, see [deploy/README.md](deploy/README.md).
 
 ## Protection of the server
 
