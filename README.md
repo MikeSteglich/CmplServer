@@ -32,6 +32,8 @@ sudo journalctl -u cmplserver -f                    # messages of the server
 sudo cmplserver-keys add NAME                       # a further API key
 ```
 
+The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
+
 With `--check` the script only checks whether the setup is possible, e.g. next to other sites on the same server, and changes nothing. All options, the website with its own name and the legal pages are described in [deploy/README.md](deploy/README.md).
 
 ## Use with cmpl
@@ -43,24 +45,6 @@ cmpl model.cmpl -url https://other.example.org      # another server for this ru
 ```
 
 The first stored server becomes the default server, `cmpl -url <server-url> -default-server` changes it. The environment variable `CMPL_API_KEY` goes before the stored key.
-
-## Start for development
-
-Without nginx, certificate and systemd, in a checkout of this repository:
-
-```bash
-pip install -e .
-sudo apt install bubblewrap                         # Linux
-export CMPLHOME=/path/to/cmpl                       # with bin/cmpl and Thirdparty/
-python -m cmplServer.manageKeys add my-test         # shows the key once
-uvicorn cmplServer.main:app --host 127.0.0.1 --port 8008
-```
-
-```bash
-curl -H "X-API-Key: $KEY" http://127.0.0.1:8008/v1/info
-```
-
-Always one worker (`--workers 1`, the default): queue and results are in the memory of the process. The settings are explained in [confs/cmplServer.yml](confs/cmplServer.yml).
 
 ## Protection of the server
 
